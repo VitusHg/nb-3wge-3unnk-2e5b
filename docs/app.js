@@ -4657,27 +4657,217 @@ function homeStatsHtml(now) {
   </section>`;
 }
 
+// ── Startseite: Module (Reihenfolge und Ein/Aus unter Einstellungen → Startseite) ──
+const HOME_LAYOUT_KEY = 'etb_home_layout';
+const HOME_MODULES = [
+  { id: 'story', label: 'Rückblick-Stories', sub: 'Monats- und Jahresrückblick' },
+  { id: 'hero', label: 'Aktueller / nächster Dienst', sub: 'mit Route, Öffis und Countdown' },
+  { id: 'quick', label: 'Schnellaktionen', sub: 'Einsatz, Dienst, SEG' },
+  { id: 'today', label: 'Heute im Dienst', sub: 'aus dem Tagesdienstplan (Portal)' },
+  { id: 'weather', label: 'Wetter zur Schicht', sub: 'Temperatur, Regen, Glätte, Gewitter' },
+  { id: 'week', label: 'Wochenleiste', sub: 'die nächsten 7 Tage' },
+  { id: 'todo', label: 'Offene Punkte', sub: 'fehlende Angaben zum Nachtragen' },
+  { id: 'upcoming', label: 'Kommende Dienste', sub: '' },
+  { id: 'recent', label: 'Letzte Einsätze', sub: '' },
+  { id: 'stations', label: 'Meine Dienststellen', sub: 'die drei häufigsten' },
+  { id: 'stats', label: 'Zahlen', sub: 'Dienstjahr und Monat' },
+];
+function homeLayout() {
+  let saved = [];
+  try { saved = JSON.parse(lsGet(HOME_LAYOUT_KEY, '[]')) || []; } catch (_) {}
+  const known = new Map(HOME_MODULES.map((m) => [m.id, m]));
+  const out = saved.filter((x) => x && known.has(x.id)).map((x) => ({ id: x.id, on: x.on !== false }));
+  // neue Module an ihrer Standardposition einfügen
+  HOME_MODULES.forEach((m, i) => { if (!out.some((x) => x.id === m.id)) out.splice(Math.min(i, out.length), 0, { id: m.id, on: true }); });
+  return out;
+}
+const saveHomeLayout = (l) => lsSet(HOME_LAYOUT_KEY, JSON.stringify(l.map(({ id, on }) => ({ id, on }))));
+
+/** Dienst, um den es gerade geht: laufend, sonst der nächste (Tagebuch oder Dienstplan). */
+function homeFocus(ctx) {
+  if (ctx.currentSvc) { const s = ctx.currentSvc; return { start: parseLocalDt(s.startAt), end: parseLocalDt(s.endAt), location: s.location || '', svc: s, running: true }; }
+  const it = ctx.upcoming[0];
+  if (!it) return null;
+  return { start: it.start, end: it.svc ? parseLocalDt(it.svc.endAt) : it.ics ? new Date(it.ics.end) : null, location: (it.svc && it.svc.location) || (it.ics && it.ics.location) || '', svc: it.svc || null, ics: it.ics || null };
+}
+const hmAgo = (ms) => { const m = Math.round(ms / 60000); return m < 60 ? `vor ${m} min` : m < 48 * 60 ? `vor ${Math.round(m / 60)} h` : `vor ${Math.round(m / 1440)} Tagen`; };
+
+// — Heute im Dienst (Tagesdienstplan aus dem Portal) —
+function homeTodayHtml(ctx) {
+  const f = homeFocus(ctx);
+  if (!f || !f.start) return '';
+  const day = localDateStr(f.start);
+  const plans = Object.values(state.portalPlans || {}).filter((p) => p.date === day);
+  const plan = plans.find((p) => f.location && stationKey(p.station) === stationKey(f.location)) || plans.find((p) => p.rows.some((r) => r.self)) || null;
+  const url = dienstplanUrl({ location: f.location, startAt: localDtStr(f.start) });
+  if (!plan && !url) return '';
+  const actions = `<div class="hm-today-act">${url ? `<a ${portalOpenAttrs(url + '#etb')} class="hm-chip-btn" data-portal-open="1">${ICON_CLIPDOWN}<span>${plan ? 'Neu übernehmen' : 'Tagesdienstplan übernehmen'}</span></a>` : ''}<button type="button" class="hm-chip-btn hm-portal-paste">📋<span>Einfügen</span></button></div>`;
+  if (!plan) return `<section class="hm-section"><div class="hm-section-hd"><span>Heute im Dienst</span></div><div class="hm-card hm-today"><p class="hm-muted">Noch kein Tagesdienstplan für ${escHtml(f.start.toLocaleDateString('de-AT', { weekday: 'long', day: 'numeric', month: 'numeric' }))}.</p>${actions}</div></section>`;
+  const mine = plan.rows.filter((r) => r.self);
+  const others = plan.rows.filter((r) => !r.self);
+  const byType = countTop(others.map((r) => r.u || 'Fahrzeug'), 9);
+  const age = Date.now() - plan.at;
+  const stale = age > 6 * 3600e3 && (!f.end || f.end > new Date());
+  const changes = (plan.lastChanges || []);
+  const fresh = changes.length && Date.now() - plan.at < 24 * 3600e3;
+  return `<section class="hm-section"><div class="hm-section-hd"><span>Heute im Dienst · ${escHtml(plan.station || '')}</span><span class="hm-sub${stale ? ' is-warn' : ''}">Stand ${escHtml(hmAgo(age))}</span></div>
+    <div class="hm-card hm-today">
+      ${mine.length ? mine.map((r) => { const c = r.crew.filter((n) => !sameName(n, r.self)); return `<div class="hm-today-me"><b>${escHtml(tdpLabel(r))}</b> <span>${escHtml(r.s)}–${escHtml(r.e)}</span>${c.length ? `<div class="hm-today-crew">mit ${c.map((n) => `<span class="crew-link" role="button" data-colleague="${escHtml(n)}">${escHtml(n)}</span>`).join(', ')}</div>` : ''}${r.note ? `<small>${escHtml(r.note)}</small>` : ''}</div>`; }).join('') : '<p class="hm-muted">Du bist in diesem Tagesdienstplan nicht eingeteilt.</p>'}
+      ${byType.length ? `<p class="hm-today-others">außerdem im Dienst: ${byType.map(([t, n]) => `${n} ${escHtml(t)}`).join(' · ')}</p>` : ''}
+      ${fresh ? `<div class="hm-today-chg${changes.some((c) => c.self) ? ' is-self' : ''}">${changes.length} Änderung${changes.length === 1 ? '' : 'en'} beim letzten Einfügen${changes.filter((c) => c.self).slice(0, 2).map((c) => `<small>${escHtml(c.t)}</small>`).join('')}</div>` : ''}
+      ${stale ? '<p class="hm-today-stale">Der Stand ist älter als 6 Stunden – kurz neu übernehmen?</p>' : ''}
+      ${actions}
+    </div></section>`;
+}
+
+// — Offene Punkte (fehlende Angaben der letzten 45 Tage) —
+function homeTodoHtml(ctx) {
+  const now = ctx.now, since = new Date(+now - 45 * 864e5);
+  const all = state.services.flatMap((s) => s.incidents || []);
+  const uses = { naca: all.some((i) => i.naca !== null && i.naca !== undefined), pzc: all.some((i) => i.pzc && i.pzc.diag), ea: all.some((i) => i.einsatzart), kz: all.some((i) => i.statKz) };
+  const items = [];
+  state.services.forEach((svc) => {
+    const st = parseLocalDt(svc.startAt), en = parseLocalDt(svc.endAt);
+    if (!st || st < since || (en && en > now) || (!en && st > now)) return;
+    if (!svc.isSeg && !svc.vehicle) items.push({ svc, t: `${svc.location || 'Dienst'} · ${st.toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit' })}`, miss: ['Fahrzeug'] });
+    (svc.incidents || []).forEach((inc) => {
+      const miss = [];
+      if (uses.naca && (inc.naca === null || inc.naca === undefined)) miss.push('NACA');
+      if (uses.pzc && !(inc.pzc && inc.pzc.diag)) miss.push('PZC');
+      if (uses.ea && !inc.einsatzart) miss.push('Einsatzart');
+      if (uses.kz && !inc.statKz) miss.push('Statistik-KZ');
+      if (inc.from && !inc.to) miss.push('Ziel');
+      if (inc.ff && !inc.ff.km) miss.push('Fernfahrt-km');
+      if (miss.length) items.push({ svc, inc, t: `${inc.alarmCode || 'Einsatz'} · ${st.toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit' })}`, miss });
+    });
+  });
+  if (!items.length) return '';
+  items.sort((a, b) => (b.svc.startAt || '').localeCompare(a.svc.startAt || ''));
+  const shown = items.slice(0, 5);
+  return `<section class="hm-section"><div class="hm-section-hd"><span>Offene Punkte</span><span class="hm-sub">${items.length}</span></div>
+    <div class="hm-card hm-todo">${shown.map((x) => `<button type="button" class="hm-todo-row" ${x.inc ? `data-todo-svc="${escHtml(x.svc.id)}" data-todo-inc="${escHtml(x.inc.id)}"` : `data-open-svc="${escHtml(x.svc.id)}"`}>
+      <span class="hm-todo-t">${escHtml(x.t)}</span><span class="hm-todo-m">fehlt: ${escHtml(x.miss.join(', '))}</span><span class="hm-chev" aria-hidden="true">›</span></button>`).join('')}
+      ${items.length > shown.length ? `<p class="hm-muted">… und ${items.length - shown.length} weitere (letzte 45 Tage)</p>` : ''}</div></section>`;
+}
+
+// — Wochenleiste (heute + 6 Tage) —
+function homeWeekHtml(ctx) {
+  const now = ctx.now, d0 = new Date(now); d0.setHours(0, 0, 0, 0);
+  const ics = (homeIcsShifts || []);
+  const days = Array.from({ length: 7 }, (_, i) => { const d = new Date(d0); d.setDate(d.getDate() + i); return d; });
+  const cells = days.map((d) => {
+    const ds = localDateStr(d);
+    const own = state.services.filter((s) => !s.isSeg && (s.startAt || '').slice(0, 10) === ds);
+    const plan = ics.filter((x) => localDateStr(new Date(x.start)) === ds && !own.some((s) => Math.abs(parseLocalDt(s.startAt) - new Date(x.start)) < 3 * 3600e3));
+    const dots = [...own.map((s) => ({ day: (shiftCode(s.startAt) || {}).day, saved: true })), ...plan.map((x) => ({ day: (shiftCode(new Date(x.start)) || {}).day, saved: false }))];
+    const target = own[0] ? `data-open-svc="${escHtml(own[0].id)}"` : plan.length ? 'data-goto="dienstplan"' : '';
+    return `<button type="button" class="hm-wk-day${ds === localDateStr(now) ? ' is-today' : ''}${dots.length ? ' has-duty' : ''}" ${target}${target ? '' : ' disabled'}>
+      <span class="hm-wk-wd">${escHtml(d.toLocaleDateString('de-AT', { weekday: 'short' }).replace('.', ''))}</span><span class="hm-wk-n">${d.getDate()}</span>
+      <span class="hm-wk-dots">${dots.slice(0, 3).map((x) => `<i class="${x.day ? 'is-day' : 'is-night'}${x.saved ? '' : ' is-plan'}" title="${x.day ? 'Tag' : 'Nacht'}${x.saved ? '' : ' (Dienstplan)'}"></i>`).join('')}</span></button>`;
+  }).join('');
+  return `<section class="hm-section"><div class="hm-section-hd"><span>Diese Woche</span><span class="hm-sub"><i class="hm-wk-key is-day"></i>Tag <i class="hm-wk-key is-night"></i>Nacht</span></div><div class="hm-card hm-week">${cells}</div></section>`;
+}
+
+// — Meine Dienststellen (Top 3) —
+function homeStationsHtml() {
+  const m = new Map();
+  state.services.forEach((s) => { if (s.isSeg || !s.location) return; const k = stationKey(s.location); const e = m.get(k) || { name: (findAbteilung({ location: s.location }) || {}).name || s.location.trim(), n: 0 }; e.n++; m.set(k, e); });
+  const top = [...m.values()].sort((a, b) => b.n - a.n).slice(0, 3);
+  if (!top.length) return '';
+  return `<section class="hm-section"><div class="hm-section-hd"><span>Meine Dienststellen</span></div><div class="hm-stations">${top.map((t) => `<button type="button" class="hm-card hm-station" data-station="${escHtml(t.name)}">
+    <span class="cp-av cp-station" style="--h:${colleagueHue(t.name)}">${ICON_STATION}</span><b>${escHtml(t.name)}</b><small>${t.n} ${t.n === 1 ? 'Dienst' : 'Dienste'}</small></button>`).join('')}</div></section>`;
+}
+
+// — Wetter zur Schicht (Open-Meteo, ohne Schlüssel; nur die Koordinaten der Dienststelle gehen raus) —
+const WX_CACHE_KEY = 'etb_wx_cache';
+const WX_ICON = (c) => (c === 0 ? '☀️' : c <= 2 ? '🌤️' : c === 3 ? '☁️' : c <= 48 ? '🌫️' : c <= 57 ? '🌦️' : c <= 67 ? '🌧️' : c <= 77 ? '🌨️' : c <= 82 ? '🌦️' : c <= 86 ? '🌨️' : '⛈️');
+function homeWeatherHtml(ctx) {
+  const f = homeFocus(ctx);
+  if (!f || !f.start) return '';
+  if (f.start - ctx.now > 7 * 864e5) return '';
+  return `<section class="hm-section"><div class="hm-section-hd"><span>Wetter zur Schicht</span><span class="hm-sub">${escHtml(f.location || '')}</span></div>
+    <div class="hm-card hm-weather" data-wx-start="${+f.start}" data-wx-end="${+(f.end || new Date(+f.start + 12 * 3600e3))}" data-wx-loc="${escHtml(f.location || '')}"><p class="hm-muted">Wetter wird geladen …</p></div></section>`;
+}
+async function wxCoords(location) {
+  const abt = location ? findAbteilung({ location }) : null;
+  const addr = abt && String(abt.address || '').trim();
+  if (addr) { const c = await geocodeAddress(addr).catch(() => null); if (c) return c; }
+  return homeGeoBias();
+}
+async function wxForecast(lat, lon, d1, d2) {
+  const key = `${lat.toFixed(2)},${lon.toFixed(2)},${d1},${d2}`;
+  let cache = {};
+  try { cache = JSON.parse(lsGet(WX_CACHE_KEY, '{}')) || {}; } catch (_) {}
+  const hit = cache[key];
+  if (hit && Date.now() - hit.at < 45 * 60000) return hit.data;
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(3)}&longitude=${lon.toFixed(3)}&hourly=temperature_2m,precipitation_probability,precipitation,weather_code,wind_gusts_10m&timezone=Europe%2FVienna&start_date=${d1}&end_date=${d2}`;
+  try {
+    const res = await fetch(url, { cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    const keep = Object.fromEntries(Object.entries(cache).filter(([, v]) => Date.now() - v.at < 6 * 3600e3).slice(-6));
+    keep[key] = { at: Date.now(), data };
+    try { lsSet(WX_CACHE_KEY, JSON.stringify(keep)); } catch (_) {}
+    return data;
+  } catch (err) { if (hit) return hit.data; throw err; }
+}
+async function fillHomeWeather(root) {
+  const el = root.querySelector('.hm-weather[data-wx-start]');
+  if (!el) return;
+  const start = new Date(+el.dataset.wxStart), end = new Date(+el.dataset.wxEnd);
+  const c = await wxCoords(el.dataset.wxLoc);
+  if (!el.isConnected) return;
+  if (!c) { el.innerHTML = '<p class="hm-muted">Für das Wetter bei der Dienststelle einen Standort eintragen (Einstellungen → Dienststellen).</p>'; return; }
+  if (!navigator.onLine) { el.innerHTML = '<p class="hm-muted">Offline – kein Wetter.</p>'; }
+  let data;
+  try { data = await wxForecast(c.lat, c.lon, localDateStr(start), localDateStr(end)); } catch (_) { if (el.isConnected) el.innerHTML = '<p class="hm-muted">Wetter gerade nicht verfügbar.</p>'; return; }
+  if (!el.isConnected || !data || !data.hourly) return;
+  const H = data.hourly, idx = [];
+  H.time.forEach((t, i) => { const d = new Date(t); if (d >= new Date(+start - 3600e3) && d <= end) idx.push(i); });
+  if (!idx.length) { el.innerHTML = '<p class="hm-muted">Keine Vorhersage für diesen Zeitraum.</p>'; return; }
+  const v = (k) => idx.map((i) => H[k][i]).filter((x) => x !== null && x !== undefined);
+  const temps = v('temperature_2m'), codes = v('weather_code'), gust = v('wind_gusts_10m'), pp = v('precipitation_probability'), pr = v('precipitation');
+  const tMin = Math.round(Math.min(...temps)), tMax = Math.round(Math.max(...temps));
+  const worst = Math.max(...codes), maxGust = Math.round(Math.max(0, ...gust)), maxPP = Math.max(0, ...pp), sumPr = pr.reduce((a, b) => a + b, 0);
+  const warn = [];
+  const icy = codes.some((x) => [56, 57, 66, 67].includes(x)) || idx.some((i) => H.temperature_2m[i] <= 1 && (H.precipitation[i] > 0.1 || (H.weather_code[i] >= 71 && H.weather_code[i] <= 86)));
+  if (icy) warn.push('🧊 Glättegefahr');
+  if (codes.some((x) => x >= 95)) warn.push('⚡ Gewitter möglich');
+  if (maxGust >= 60) warn.push(`💨 Böen bis ${maxGust} km/h`);
+  if (tMax >= 30) warn.push('🥵 Hitze');
+  // Verlauf: alle 3 Stunden ein Symbol
+  const steps = idx.filter((_, k) => k % 3 === 0).slice(0, 8);
+  el.innerHTML = `<div class="hm-wx-main"><span class="hm-wx-ic">${WX_ICON(worst)}</span><div><b>${tMin === tMax ? tMin : `${tMin} bis ${tMax}`} °C</b><small>${maxPP ? `Regen ${maxPP} %` : 'kein Regen'}${sumPr >= 0.5 ? ` · ${Math.round(sumPr)} mm` : ''}${maxGust ? ` · Böen ${maxGust} km/h` : ''}</small></div></div>
+    ${warn.length ? `<div class="hm-wx-warn">${warn.map((w) => `<span>${w}</span>`).join('')}</div>` : ''}
+    <div class="hm-wx-steps">${steps.map((i) => `<span><small>${escHtml(H.time[i].slice(11, 13))}</small>${WX_ICON(H.weather_code[i])}<b>${Math.round(H.temperature_2m[i])}°</b></span>`).join('')}</div>
+    <small class="hm-wx-src">Open-Meteo</small>`;
+}
+
 function buildHomeHtml({ now, currentSvc, lastEnded, upcoming, icsLoading }) {
   let hero;
   let rest = upcoming;
   if (currentSvc) hero = homeActiveCardHtml(currentSvc, now);
   else if (upcoming.length) { hero = homeNextCardHtml(upcoming[0], now); rest = upcoming.slice(1); }
   else hero = homeEmptyCardHtml();
+  const ctx = { now, currentSvc, lastEnded, upcoming, rest, icsLoading };
+  const render = {
+    story: () => storyBannerHtml(now),
+    hero: () => hero,
+    quick: () => homeQuickActionsHtml(currentSvc, lastEnded),
+    today: () => homeTodayHtml(ctx),
+    weather: () => homeWeatherHtml(ctx),
+    week: () => homeWeekHtml(ctx),
+    todo: () => homeTodoHtml(ctx),
+    upcoming: () => homeUpcomingHtml(rest, now, icsLoading && !upcoming.length ? true : false),
+    recent: () => homeRecentHtml(),
+    stations: () => homeStationsHtml(),
+    stats: () => homeStatsHtml(now),
+  };
+  const mods = homeLayout().filter((m) => m.on).map((m) => { let h = ''; try { h = render[m.id](); } catch (err) { console.error('Startseite-Modul ' + m.id, err); } return h ? `<div class="hm-mod" data-mod="${m.id}">${h}</div>` : ''; }).join('');
   const dateLine = now.toLocaleDateString('de-AT', { weekday: 'long', day: 'numeric', month: 'long' });
   return `${backupReminderHtml()}
   <div class="hm-date">${escHtml(dateLine)}</div>
-  ${storyBannerHtml(now)}
-  <div class="hm-grid">
-    <div class="hm-col">
-      ${hero}
-      ${homeQuickActionsHtml(currentSvc, lastEnded)}
-      ${homeUpcomingHtml(rest, now, icsLoading && !upcoming.length ? true : false)}
-    </div>
-    <div class="hm-col">
-      ${homeRecentHtml()}
-      ${homeStatsHtml(now)}
-    </div>
-  </div>`;
+  <div class="hm-mods">${mods}</div>`;
 }
 
 // ── Backup-Erinnerung ─────────────────────────────────────────────────────
@@ -4753,6 +4943,8 @@ function bindHomeEvents(container) {
   container.querySelectorAll('[data-goto]').forEach((el) => {
     el.addEventListener('click', () => { if (!navAnimating) switchTab(el.dataset.goto); });
   });
+  container.querySelectorAll('[data-todo-inc]').forEach((el) => el.addEventListener('click', () => openIncidentView(el.dataset.todoSvc, el.dataset.todoInc)));
+  fillHomeWeather(container).catch(() => {});
 }
 
 
@@ -4938,13 +5130,14 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 179;
+const APP_VERSION = 180;
 const APP_VERSION_DATE = '26.11.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',
   darstellung: 'Darstellung',
   dienstplan: 'Dienstplan',
   bedienung: 'Bedienung',
+  startseite: 'Startseite',
   orte: 'Orte & Ziele',
   fahrzeuge: 'Fahrzeuge & Icons',
   stichwoerter: 'Stichwörter & PZC',
@@ -5031,6 +5224,7 @@ function renderSettings() {
     <div class="set-group-header">App</div>
     <div class="set-group">
       ${setRow({ icon: 'brush', color: 'indigo', title: 'Darstellung', value: themeLabel(currentTheme()) + (liteOn() ? ' · Leicht' : ''), push: 'darstellung' })}
+      ${setRow({ icon: 'hand', color: 'orange', title: 'Startseite', sub: 'Module und Reihenfolge', value: String(homeLayout().filter((m) => m.on).length), push: 'startseite' })}
       ${setRow({ icon: 'hand', color: 'teal', title: 'Bedienung', sub: 'Beim Öffnen, Links, Kurzbefehle', value: ({ '': 'Start', 'neu-einsatz': 'Neuer Einsatz', tagebuch: 'Tagebuch', dienstplan: 'Dienstplan', statistik: 'Statistik' })[lsGet('etb_launch_action') || ''] || 'Start', push: 'bedienung' })}
     </div>
 
@@ -5177,6 +5371,7 @@ function renderSettingsPage() {
     profil: settingsPageProfil,
     darstellung: settingsPageDarstellung,
     bedienung: settingsPageBedienung,
+    startseite: settingsPageStartseite,
     orte: settingsPageOrte,
     benachrichtigungen: settingsPageBenachrichtigungen,
     speicher: settingsPageSpeicher,
@@ -5522,6 +5717,23 @@ function settingsPageDateien(el, title) {
       .catch((e) => { if (settingsSub === 'dateien') render(_wfListCache || [], e.message); });
   };
   load();
+}
+function settingsPageStartseite(el, title) {
+  const L = homeLayout();
+  const meta = Object.fromEntries(HOME_MODULES.map((m) => [m.id, m]));
+  el.innerHTML = `${title}
+    <div class="set-group-header">Module</div>
+    <div class="set-group">${L.map((m, i) => `<div class="set-row hl-row${m.on ? '' : ' is-off'}">
+      <label class="hl-tog"><input type="checkbox" data-hl-on="${i}"${m.on ? ' checked' : ''}><span class="hl-txt"><b>${escHtml(meta[m.id].label)}</b>${meta[m.id].sub ? `<small>${escHtml(meta[m.id].sub)}</small>` : ''}</span></label>
+      <span class="hl-move"><button type="button" class="btn-ghost" data-hl-up="${i}" aria-label="Nach oben"${i ? '' : ' disabled'}>↑</button><button type="button" class="btn-ghost" data-hl-down="${i}" aria-label="Nach unten"${i < L.length - 1 ? '' : ' disabled'}>↓</button></span></div>`).join('')}</div>
+    <p class="set-group-footer">Module ohne Inhalt (z. B. keine offenen Punkte) werden auf der Startseite automatisch ausgeblendet. Die Auswahl wird mit deinen Einstellungen synchronisiert.</p>
+    <div class="set-group"><div class="set-row"><button type="button" class="btn-secondary" id="hl-reset" style="flex:1">Standard wiederherstellen</button></div></div>
+    <p class="set-group-footer">„Wetter zur Schicht“ fragt Open-Meteo mit den ungefähren Koordinaten der Dienststelle ab – sonst nichts.</p>`;
+  const redo = (l) => { saveHomeLayout(l); const sc = el.closest('#settings-sub') || el; const y = sc.scrollTop; renderSettingsPage(); requestAnimationFrame(() => { sc.scrollTop = y; }); };
+  el.querySelectorAll('[data-hl-on]').forEach((c) => c.addEventListener('change', () => { const l = homeLayout(); l[+c.dataset.hlOn].on = c.checked; redo(l); }));
+  el.querySelectorAll('[data-hl-up]').forEach((b) => b.addEventListener('click', () => { const l = homeLayout(), i = +b.dataset.hlUp; [l[i - 1], l[i]] = [l[i], l[i - 1]]; redo(l); }));
+  el.querySelectorAll('[data-hl-down]').forEach((b) => b.addEventListener('click', () => { const l = homeLayout(), i = +b.dataset.hlDown; [l[i + 1], l[i]] = [l[i], l[i + 1]]; redo(l); }));
+  el.querySelector('#hl-reset').onclick = () => { lsSet(HOME_LAYOUT_KEY, null); renderSettingsPage(); };
 }
 function settingsPagePortal(el, title) {
   const code = portalBookmarkletCode();
@@ -6650,7 +6862,7 @@ function openExportDialog() {
 }
 
 // App-Einstellungen, die mit „Einstellungen“ gesichert und übernommen werden
-const SETTINGS_EXPORT_KEYS = ['etb_theme', 'etb_stats_style', 'etb_launch_action', 'etb_dp_link_mode', 'etb_quick_push', 'etb_quick_sound', 'etb_icons_offline'];
+const SETTINGS_EXPORT_KEYS = ['etb_home_layout', 'etb_theme', 'etb_stats_style', 'etb_launch_action', 'etb_dp_link_mode', 'etb_quick_push', 'etb_quick_sound', 'etb_icons_offline'];
 function buildExportPayload(sel) {
   const payload = { version: 2, exportedAt: new Date().toISOString() };
   if (sel.profile) payload.profile = { displayName: state.profile.displayName || '' };
@@ -10436,7 +10648,7 @@ function svcTdpHtml(svc) {
 document.addEventListener('click', (e) => {
   const ffb = e.target.closest && e.target.closest('.iv-jump[data-ff-inc]');
   if (ffb) { openFernfahrt(ffb.dataset.ffSvc, ffb.dataset.ffInc); return; }
-  if (e.target.closest && e.target.closest('#btn-portal-paste')) { pastePortalPlan(); return; }
+  if (e.target.closest && e.target.closest('#btn-portal-paste, .hm-portal-paste')) { pastePortalPlan(); return; }
   const lg = e.target.closest && e.target.closest('[data-pd-svc-log]');
   if (lg) { deletePortalData(lg.dataset.pdSvcLog, { logOnly: true }); toast('Änderungsverlauf gelöscht.', 'success', 1500); renderServiceDetail(); return; }
   const del = e.target.closest && e.target.closest('[data-tdp-del]');
