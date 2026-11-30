@@ -1521,6 +1521,7 @@ function toggleFavorite(svcId, incId) {
 function refreshIncidentViews() {
   renderServiceList(); renderServiceDetail();
   if (incViewRef) renderIncidentView();
+  if (todoRefresh) todoRefresh();
   if (activeTab === 'favoriten') renderFavorites();
   if (activeTab === 'home') renderHome().catch(() => {});
 }
@@ -4736,8 +4737,7 @@ function incCodeLetter(inc) { const m = /^\s*([A-E])(?=\s*\d|\s|-|$)/i.exec(Stri
  *  since: nur Dienste ab diesem Zeitpunkt; withDone: auch als erledigt markierte liefern. */
 function todoItems({ since = null, withDone = false } = {}) {
   const now = new Date();
-  const all = state.services.flatMap((s) => s.incidents || []);
-  const uses = { naca: all.some((i) => i.naca !== null && i.naca !== undefined), pzc: all.some((i) => i.pzc && (i.pzc.diag || i.pzc.age)), ea: all.some((i) => i.einsatzart), kz: all.some((i) => i.statKz) };
+  const uses = todoUses();
   const items = [];
   state.services.forEach((svc) => {
     const st = parseLocalDt(svc.startAt), en = parseLocalDt(svc.endAt);
@@ -4783,41 +4783,164 @@ function homeTodoHtml(ctx) {
     <div class="hm-card hm-todo">${recent.length ? recent.slice(0, 5).map((x) => todoRowHtml(x)).join('') : '<p class="hm-muted">In den letzten 45 Tagen ist alles erledigt.</p>'}
       ${recent.length > 5 ? `<button type="button" class="hm-todo-more" data-todo-all>… und ${recent.length - 5} weitere aus den letzten 45 Tagen</button>` : ''}</div></section>`;
 }
-/** Seite mit allen offenen Punkten (nach Monat), Filter nach fehlender Angabe, erledigte ein-/ausblendbar. */
-function openTodoAll() {
-  let filter = '', showDone = false;
+/** Welche Angaben verwendet der User überhaupt (sonst wird nichts davon als „fehlt“ gemeldet). */
+function todoUses() {
+  const all = allIncidentsFlat();
+  return { naca: all.some((i) => i.naca !== null && i.naca !== undefined), pzc: all.some((i) => i.pzc && (i.pzc.diag || i.pzc.age)), ea: all.some((i) => i.einsatzart), kz: all.some((i) => i.statKz) };
+}
+let todoRefresh = null; // zeichnet das offene „Offene Punkte“-Popup neu (nach Speichern im Einsatz-Dialog)
+const todoRef = (x) => x.svc.id + (x.inc ? '|' + x.inc.id : '');
+const todoWide = () => window.matchMedia('(min-width: 900px)').matches;
+
+/** Detailbereich im Popup: Kopf, fehlende Angaben, Schnell-Erfassung, Aktionen. */
+function todoDetailHtml(x, pos, count) {
+  const { svc, inc } = x;
+  const st = x.st;
+  const when = st.toLocaleDateString('de-AT', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' }) + ', ' + st.toLocaleTimeString('de-AT', { hour: '2-digit', minute: '2-digit' });
+  const nav = `<div class="td-d-nav"><button type="button" class="td-back" data-td-back>‹ Liste</button><span class="td-d-pos">${pos + 1} / ${count}</span>
+    <button type="button" class="td-nav-btn" data-td-step="-1"${pos <= 0 ? ' disabled' : ''} aria-label="Vorheriger Punkt">‹</button><button type="button" class="td-nav-btn" data-td-step="1"${pos >= count - 1 ? ' disabled' : ''} aria-label="Nächster Punkt">›</button></div>`;
+  const missChips = x.done ? '<span class="td-miss is-done">als erledigt markiert</span>' : x.miss.map((m) => `<span class="td-miss">${escHtml(m)}</span>`).join('');
+  const field = (label, html, hint = '') => `<div class="td-f"><label>${label}</label><div class="td-f-c">${html}</div>${hint ? `<small>${hint}</small>` : ''}</div>`;
+  const num = (id, val, max, ph, extra = '') => `<input type="text" id="${id}" class="cg-id" inputmode="numeric" pattern="[0-9]*" maxlength="${max}" placeholder="${ph}" value="${escHtml(val == null ? '' : String(val))}" autocomplete="off"${extra} />`;
+  let head, form = '', acts;
+  if (inc) {
+    const u = todoUses(), p = inc.pzc || {}, ab = ['A', 'B'].includes(x.code);
+    const dx = p.diag ? pzcDiagnosis(p.diag) : '';
+    head = `<div class="td-d-head"><div class="td-d-title">${x.code ? `<em class="hm-todo-code is-${x.code.toLowerCase()}">${x.code}</em>` : ''}${escHtml(inc.alarmCode || 'Einsatz')}${inc.lights ? ' <span class="iv-badge iv-badge-blue">Blaulicht</span>' : ''}</div>
+      <div class="td-d-sub">${escHtml(when)}${svc.vehicle ? ' · ' + escHtml(svc.vehicle) : ''}${svc.location ? ' · ' + escHtml(svc.location) : ''}</div>
+      ${inc.from || inc.to ? `<div class="td-d-route"><span><i class="route-dot is-from"></i>${escHtml(inc.from || '—')}</span><span><i class="route-dot is-to"></i>${escHtml(inc.to || '—')}</span></div>` : ''}
+      ${inc.note ? `<div class="td-d-note">${escHtml(inc.note)}</div>` : ''}</div>`;
+    const rows = [];
+    if (u.pzc || ab || p.diag || p.age) {
+      if (ab || p.diag || p.prio) rows.push(field('PZC', `<div class="cg-pzc">${num('td-pzc-diag', p.diag, 3, '000', ' aria-label="PZC Diagnose" list="td-pzc-list"')}${num('td-pzc-age', p.age, 2, '00', ' aria-label="Alter"')}${num('td-pzc-prio', p.prio, 1, '1', ' aria-label="Priorität"')}</div>`, `<span id="td-pzc-dx">${escHtml(dx || 'Diagnose · Alter · Priorität (1–3)')}</span>`));
+      else rows.push(field('Alter', num('td-pzc-age', p.age, 2, '00', ' aria-label="Alter"'), x.code ? `${x.code}-Code: nur das Alter` : ''));
+    }
+    if (u.naca || inc.naca != null) rows.push(field('NACA', `<select id="td-naca" class="cg-select"><option value="">–</option>${NACA_LABELS.map((l, i) => `<option value="${i}"${inc.naca === i ? ' selected' : ''}>${i} – ${escHtml(l)}</option>`).join('')}</select>`));
+    if (u.ea || inc.einsatzart) rows.push(field('Einsatzart', num('td-ea', inc.einsatzart, 3, 'ID', ' list="td-ea-list"'), `<span id="td-ea-l">${escHtml(inc.einsatzart ? kennzahlLabel(EINSATZART_MAP, inc.einsatzart) : '')}</span>`));
+    if (u.kz || inc.statKz) rows.push(field('Statistik-KZ', num('td-kz', inc.statKz, 2, 'ID', ' list="td-kz-list"'), `<span id="td-kz-l">${escHtml(inc.statKz ? kennzahlLabel(STATKZ_MAP, inc.statKz) : '')}</span>`));
+    if (inc.from) rows.push(field('Ziel', `<input type="text" id="td-to" value="${escHtml(inc.to || '')}" placeholder="Zielort" list="td-place-list" autocomplete="off" />`));
+    if (inc.ff) rows.push(field('Fernfahrt', `<button type="button" class="btn-secondary" data-ff-svc="${escHtml(svc.id)}" data-ff-inc="${escHtml(inc.id)}">🛣️ ${inc.ff.km ? inc.ff.km + ' km' : 'km eintragen'} ›</button>`));
+    form = rows.join('');
+    acts = `<button type="button" class="btn-primary" data-td-save>Speichern</button>
+      <button type="button" class="btn-secondary" data-td-toggle>${x.done ? '↺ Wieder offen' : '✓ Erledigt'}</button>
+      <button type="button" class="btn-secondary" data-td-edit>Ganz bearbeiten</button>
+      <button type="button" class="btn-secondary" data-td-view>Ansehen</button>`;
+  } else {
+    head = `<div class="td-d-head"><div class="td-d-title">${escHtml(svc.location || 'Dienst')}</div><div class="td-d-sub">${escHtml(formatServiceTimeRange(svc) || when)} · ${(svc.incidents || []).length} Einsätze</div></div>`;
+    form = field('Fahrzeug', `<input type="text" id="td-veh" value="${escHtml(svc.vehicle || '')}" placeholder="z. B. Kennung" list="td-veh-list" autocomplete="off" />`);
+    acts = `<button type="button" class="btn-primary" data-td-save>Speichern</button>
+      <button type="button" class="btn-secondary" data-td-toggle>${x.done ? '↺ Wieder offen' : '✓ Erledigt'}</button>
+      <button type="button" class="btn-secondary" data-td-svc>Dienst öffnen</button>`;
+  }
+  const uniq = (a) => [...new Set(a.filter(Boolean))].sort((m, n) => m.localeCompare(n, 'de'));
+  const lists = `<datalist id="td-pzc-list">${(state.pzcCodes || []).slice(0, 400).map((c) => `<option value="${escHtml(c.code)}">${escHtml(c.diagnosis)}</option>`).join('')}</datalist>
+    <datalist id="td-ea-list">${[...EINSATZART_MAP].map(([k, v]) => `<option value="${escHtml(k)}">${escHtml(v)}</option>`).join('')}</datalist>
+    <datalist id="td-kz-list">${[...STATKZ_MAP].map(([k, v]) => `<option value="${escHtml(k)}">${escHtml(v)}</option>`).join('')}</datalist>
+    <datalist id="td-place-list">${uniq(allIncidentsFlat().flatMap((i) => [i.from, i.to])).slice(0, 300).map((v) => `<option value="${escHtml(v)}"></option>`).join('')}</datalist>
+    <datalist id="td-veh-list">${uniq(state.services.map((s) => s.vehicle)).map((v) => `<option value="${escHtml(v)}"></option>`).join('')}</datalist>`;
+  return `${nav}${head}<div class="td-misses">${missChips}</div>${form ? `<div class="td-form">${form}</div>` : ''}<div class="td-acts">${acts}</div>${lists}`;
+}
+
+/** Schnell-Erfassung aus dem Detailbereich übernehmen. Liefert false bei ungültiger Eingabe. */
+function todoSaveDetail(box, x) {
+  const v = (id) => { const el = box.querySelector('#' + id); return el ? el.value.trim() : undefined; };
+  if (!x.inc) { const veh = v('td-veh'); if (veh !== undefined) x.svc.vehicle = veh; saveState(); return true; }
+  const inc = x.inc, p = { ...(inc.pzc || {}) };
+  const diag = v('td-pzc-diag'), age = v('td-pzc-age'), prio = v('td-pzc-prio');
+  if (diag !== undefined) { if (diag && !/^\d{3}$/.test(diag)) { toast('PZC: bitte 3 Ziffern.', 'error'); return false; } p.diag = diag; }
+  if (age !== undefined) { if (age && !/^\d{1,3}$/.test(age)) { toast('Alter: bitte nur Ziffern.', 'error'); return false; } p.age = age && age.length === 1 ? '0' + age : age; }
+  if (prio !== undefined) { if (prio && !/^[1-3]$/.test(prio)) { toast('Priorität: 1, 2 oder 3.', 'error'); return false; } p.prio = prio; }
+  const ea = v('td-ea'), kz = v('td-kz');
+  if (ea && EINSATZART_MAP.size && !EINSATZART_MAP.has(ea)) { toast('Unbekannte Einsatzart.', 'error'); return false; }
+  if (kz && STATKZ_MAP.size && !STATKZ_MAP.has(kz)) { toast('Unbekannte Statistikkennzahl.', 'error'); return false; }
+  inc.pzc = p;
+  const naca = v('td-naca'); if (naca !== undefined) inc.naca = naca === '' ? null : parseInt(naca, 10);
+  if (ea !== undefined) inc.einsatzart = ea;
+  if (kz !== undefined) inc.statKz = kz;
+  const to = v('td-to'); if (to !== undefined) inc.to = to;
+  saveState();
+  return true;
+}
+
+/** Popup mit allen offenen Punkten: Liste (nach Monat, filterbar) und der gewählte Punkt gleich im selben Popup.
+ *  Am Computer nebeneinander, am Handy ersetzt der Punkt die Liste (mit „‹ Liste“ zurück). */
+function openTodoAll(startRef = null) {
+  let filter = '', showDone = false, sel = startRef;
   document.querySelectorAll('.td-ov').forEach((x) => x.remove());
   const ov = document.createElement('div');
-  ov.className = 'dialog-overlay lp-ov td-ov'; ov.style.zIndex = '990'; // unter den Dialogen (Einsatz öffnen/bearbeiten erscheint darüber)
+  ov.className = 'dialog-overlay lp-ov td-ov'; ov.style.zIndex = '990'; // unter den Dialogen (Einsatz bearbeiten erscheint darüber)
   const render = () => {
     const all = todoItems({ withDone: true });
     const open = all.filter((x) => !x.done);
     const kinds = countTop(open.flatMap((x) => x.miss), 12);
     const list = all.filter((x) => (showDone || !x.done) && (!filter || x.miss.includes(filter)));
+    const listOpen = list.filter((x) => !x.done);
+    if (sel && !all.some((x) => todoRef(x) === sel)) sel = null;
+    if (!sel && todoWide() && list.length) sel = todoRef(list[0]);
+    const cur = sel ? all.find((x) => todoRef(x) === sel) : null;
+    const pos = cur ? list.findIndex((x) => todoRef(x) === sel) : -1;
     const groups = new Map();
     list.forEach((x) => { const k = x.st.toLocaleDateString('de-AT', { month: 'long', year: 'numeric' }); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(x); });
-    const sc = ov.querySelector('.lp-body') ? ov.querySelector('.lp-body').scrollTop : 0;
+    const lc = ov.querySelector('.td-listcol'), dc = ov.querySelector('.td-detail');
+    const sc = lc ? lc.scrollTop : 0, dsc = dc ? dc.scrollTop : 0;
+    const prevSel = ov.dataset.sel || '';
+    const rowHtml = (x) => todoRowHtml(x).replace('<div class="hm-todo-row', `<div data-td-ref="${escHtml(todoRef(x))}" class="hm-todo-row${todoRef(x) === sel ? ' is-sel' : ''}`);
     ov.innerHTML = `<div class="dialog-box lp-box td-box" style="--mc:#ff9f0a">
       <div class="lp-head"><span class="lp-ic">📝</span><div class="lp-head-t"><h3>Offene Punkte</h3><span>${open.length} offen${all.length - open.length ? ` · ${all.length - open.length} erledigt` : ''}</span></div><button class="dialog-close lp-x" aria-label="Schließen">✕</button></div>
-      <div class="dialog-body lp-body">
-        <p class="cp-line">A- und B-Codes brauchen PZC, Alter und Priorität, alle anderen Einsätze nur das Alter. Mit ✓ markierst du einen Punkt als erledigt – auch wenn er leer bleibt.</p>
-        <div class="td-filters"><button type="button" class="sf-chip${!filter ? ' active' : ''}" data-td-f="">Alle</button>${kinds.map(([k, n]) => `<button type="button" class="sf-chip${filter === k ? ' active' : ''}" data-td-f="${escHtml(k)}">${escHtml(k)} · ${n}</button>`).join('')}</div>
-        <label class="pi-chg td-showdone"><input type="checkbox" id="td-done"${showDone ? ' checked' : ''}><span>Erledigte anzeigen</span></label>
-        ${list.length ? `<div class="td-groups">${[...groups].map(([m, xs]) => `<div class="td-group"><div class="cp-sub">${escHtml(m)} · ${xs.length}</div><div class="hm-card hm-todo">${xs.map((x) => todoRowHtml(x)).join('')}</div></div>`).join('')}</div>` : '<p class="sx-empty">Nichts offen. 🎉</p>'}
-        ${open.length && !filter ? `<div class="ms-actions"><button type="button" class="btn-secondary" id="td-all-done">Alle ${open.length} als erledigt markieren</button></div>` : ''}
-      </div></div>`;
-    ov.querySelector('.lp-body').scrollTop = sc;
+      <div class="dialog-body lp-body td-body"><div class="td-split${cur ? ' has-sel' : ''}">
+        <div class="td-listcol">
+          <p class="cp-line">A- und B-Codes brauchen PZC, Alter und Priorität, alle anderen Einsätze nur das Alter. Mit ✓ markierst du einen Punkt als erledigt – auch wenn er leer bleibt.</p>
+          <div class="td-toolbar">${listOpen.length ? `<button type="button" class="btn-secondary td-alldone" id="td-all-done">✓ ${filter ? `Alle ${listOpen.length} mit „${escHtml(filter)}“` : `Alle ${listOpen.length}`} abhaken</button>` : ''}
+            <label class="pi-chg td-showdone"><input type="checkbox" id="td-done"${showDone ? ' checked' : ''}><span>Erledigte anzeigen</span></label></div>
+          <div class="td-filters"><button type="button" class="sf-chip${!filter ? ' active' : ''}" data-td-f="">Alle</button>${kinds.map(([k, n]) => `<button type="button" class="sf-chip${filter === k ? ' active' : ''}" data-td-f="${escHtml(k)}">${escHtml(k)} · ${n}</button>`).join('')}</div>
+          ${list.length ? `<div class="td-groups">${[...groups].map(([m, xs]) => `<div class="td-group"><div class="cp-sub">${escHtml(m)} · ${xs.length}</div><div class="hm-card hm-todo">${xs.map(rowHtml).join('')}</div></div>`).join('')}</div>` : '<p class="sx-empty">Nichts offen. 🎉</p>'}
+        </div>
+        <div class="td-detail">${cur ? todoDetailHtml(cur, pos < 0 ? 0 : pos, Math.max(list.length, 1)) : '<p class="sx-empty">Wähle links einen Punkt aus.</p>'}</div>
+      </div></div></div>`;
+    ov.dataset.sel = sel || '';
+    const nlc = ov.querySelector('.td-listcol'), ndc = ov.querySelector('.td-detail');
+    nlc.scrollTop = sc; ndc.scrollTop = prevSel === (sel || '') ? dsc : 0;
+    if (!todoWide()) ov.querySelector('.lp-body').scrollTop = 0;
     ov.querySelector('.dialog-close').onclick = close;
-    ov.querySelectorAll('[data-td-f]').forEach((b) => b.addEventListener('click', () => { filter = b.dataset.tdF; render(); }));
+    ov.querySelectorAll('[data-td-f]').forEach((b) => b.addEventListener('click', () => { filter = b.dataset.tdF; if (!todoWide()) sel = null; render(); }));
     ov.querySelector('#td-done').addEventListener('change', (e) => { showDone = e.target.checked; render(); });
-    ov.querySelectorAll('[data-todo-done]').forEach((b) => b.addEventListener('click', () => { toggleTodoDone(b.dataset.todoDone); render(); }));
-    ov.querySelectorAll('[data-todo-inc]').forEach((b) => b.addEventListener('click', () => openIncidentView(b.dataset.todoSvc, b.dataset.todoInc)));
-    ov.querySelectorAll('[data-open-svc]').forEach((b) => b.addEventListener('click', () => { close(); setTimeout(() => { switchTab('dienste'); openServiceDetail(b.dataset.openSvc); }, 220); }));
+    nlc.querySelectorAll('[data-todo-done]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); toggleTodoDone(b.dataset.todoDone); if (sel === b.dataset.todoDone && !showDone) sel = nextRef(list, sel); render(); }));
+    nlc.querySelectorAll('.hm-todo-open').forEach((b) => b.addEventListener('click', () => { sel = b.closest('[data-td-ref]').dataset.tdRef; render(); }));
     const ad = ov.querySelector('#td-all-done');
-    if (ad) ad.onclick = () => { if (!confirm(`Alle ${open.length} offenen Punkte als erledigt markieren?`)) return; open.forEach((x) => { (x.inc || x.svc).todoDone = true; }); saveState(); render(); };
+    if (ad) ad.onclick = () => {
+      if (!confirm(`${listOpen.length} offene Punkt${listOpen.length === 1 ? '' : 'e'} als erledigt markieren?`)) return;
+      listOpen.forEach((x) => { (x.inc || x.svc).todoDone = true; }); saveState();
+      toast(`${listOpen.length} Punkt${listOpen.length === 1 ? '' : 'e'} abgehakt.`, 'success', 1800);
+      if (!showDone) sel = null; render();
+    };
+    if (cur) wireDetail(ndc, cur, list);
   };
-  const close = () => { ov.classList.add('closing'); setTimeout(() => ov.remove(), 200); if (activeTab === 'home') renderHome().catch(() => {}); };
+  const nextRef = (list, ref) => { const i = list.findIndex((x) => todoRef(x) === ref); const rest = list.slice(i + 1).concat(list.slice(0, Math.max(i, 0))).filter((x) => !x.done && todoRef(x) !== ref); return rest.length ? todoRef(rest[0]) : null; };
+  const wireDetail = (box, x, list) => {
+    const ref = todoRef(x);
+    const q = (s) => box.querySelector(s);
+    q('[data-td-back]').onclick = () => { sel = null; render(); };
+    box.querySelectorAll('[data-td-step]').forEach((b) => b.onclick = () => { const i = list.findIndex((y) => todoRef(y) === ref) + +b.dataset.tdStep; if (list[i]) { sel = todoRef(list[i]); render(); } });
+    q('[data-td-toggle]').onclick = () => { const wasDone = x.done; toggleTodoDone(ref); if (!wasDone && !showDone) sel = nextRef(list, ref); render(); };
+    q('[data-td-save]').onclick = () => {
+      if (!todoSaveDetail(box, x)) return;
+      const still = todoItems({ withDone: true }).find((y) => todoRef(y) === ref);
+      if (!still) { toast('Vollständig ✓', 'success', 1500); sel = nextRef(list, ref); } else toast('Gespeichert – fehlt noch: ' + still.miss.join(', '), 'info', 2200);
+      refreshIncidentViews();
+    };
+    const ed = q('[data-td-edit]'); if (ed) ed.onclick = () => openIncidentDialog(x.svc.id, x.inc.id);
+    const vw = q('[data-td-view]'); if (vw) vw.onclick = () => openIncidentView(x.svc.id, x.inc.id);
+    const sv = q('[data-td-svc]'); if (sv) sv.onclick = () => { const id = x.svc.id; close(); setTimeout(() => { switchTab('dienste'); openServiceDetail(id); }, 220); };
+    const diag = q('#td-pzc-diag'), age = q('#td-pzc-age'), prio = q('#td-pzc-prio');
+    if (diag) diag.addEventListener('input', () => { const d = q('#td-pzc-dx'); if (d) d.textContent = pzcDiagnosis(diag.value.trim()) || 'Diagnose · Alter · Priorität (1–3)'; if (diag.value.length === 3 && age) age.focus(); });
+    if (age && prio) age.addEventListener('input', () => { if (age.value.length === 2) prio.focus(); });
+    const lbl = (inp, out, map) => { const i = q(inp), o = q(out); if (i && o) i.addEventListener('input', () => { o.textContent = i.value.trim() ? kennzahlLabel(map, i.value.trim()) : ''; }); };
+    lbl('#td-ea', '#td-ea-l', EINSATZART_MAP); lbl('#td-kz', '#td-kz-l', STATKZ_MAP);
+    box.querySelectorAll('.td-form input').forEach((i) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); q('[data-td-save]').click(); } }));
+  };
+  const close = () => { todoRefresh = null; ov.classList.add('closing'); setTimeout(() => ov.remove(), 200); if (activeTab === 'home') renderHome().catch(() => {}); };
   ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
+  todoRefresh = () => { if (ov.isConnected && ov.style.display !== 'none') render(); else todoRefresh = null; };
   render();
   document.body.appendChild(ov);
 }
@@ -5015,8 +5138,9 @@ function bindHomeEvents(container) {
   container.querySelectorAll('[data-goto]').forEach((el) => {
     el.addEventListener('click', () => { if (!navAnimating) switchTab(el.dataset.goto); });
   });
-  container.querySelectorAll('[data-todo-inc]').forEach((el) => el.addEventListener('click', () => openIncidentView(el.dataset.todoSvc, el.dataset.todoInc)));
-  container.querySelectorAll('[data-todo-all]').forEach((el) => el.addEventListener('click', openTodoAll));
+  container.querySelectorAll('[data-todo-inc]').forEach((el) => el.addEventListener('click', () => openTodoAll(el.dataset.todoSvc + '|' + el.dataset.todoInc)));
+  container.querySelectorAll('.hm-todo [data-open-svc]').forEach((el) => el.addEventListener('click', (e) => { e.stopImmediatePropagation(); openTodoAll(el.dataset.openSvc); }, true));
+  container.querySelectorAll('[data-todo-all]').forEach((el) => el.addEventListener('click', () => openTodoAll()));
   container.querySelectorAll('[data-todo-done]').forEach((el) => el.addEventListener('click', (e) => { e.stopPropagation(); toggleTodoDone(el.dataset.todoDone); renderHome().catch(() => {}); }));
   fillHomeWeather(container).catch(() => {});
 }
@@ -5204,8 +5328,8 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 183;
-const APP_VERSION_DATE = '26.11.2026';
+const APP_VERSION = 184;
+const APP_VERSION_DATE = '30.11.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',
   darstellung: 'Darstellung',
@@ -11993,7 +12117,10 @@ function popAnimated(t) {
 function topVisibleOverlay() {
   const open = [...document.querySelectorAll('.dialog-overlay')]
     .filter((o) => !o.classList.contains('closing') && getComputedStyle(o).display !== 'none');
-  return open.length ? open[open.length - 1] : null;
+  if (!open.length) return null;
+  // oberstes nach z-index (z. B. liegt „Offene Punkte“ mit 990 unter den Dialogen), bei Gleichstand das zuletzt eingefügte
+  const z = (o) => parseInt(getComputedStyle(o).zIndex, 10) || 0;
+  return open.reduce((top, o) => (z(o) >= z(top) ? o : top), open[0]);
 }
 
 function dismissOverlay(ov) {
