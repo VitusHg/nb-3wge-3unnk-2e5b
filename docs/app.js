@@ -290,6 +290,7 @@ function normalizeState(s) {
     delete svc.abteilung;
     svc.note = txt(svc.note);
     svc.isSeg = !!svc.isSeg;
+    if (svc.todoDone !== undefined) { if (svc.todoDone) svc.todoDone = true; else delete svc.todoDone; }
     if (svc.dpUid !== undefined) svc.dpUid = str(svc.dpUid);
     if (svc.dpAck !== undefined) svc.dpAck = str(svc.dpAck);
     if (svc.vehicleType !== undefined) { svc.vehicleType = txt(svc.vehicleType); if (!svc.vehicleType) delete svc.vehicleType; }
@@ -308,6 +309,7 @@ function normalizeState(s) {
       inc.pzc = isObj(inc.pzc) ? { diag: txt(inc.pzc.diag), age: txt(inc.pzc.age), prio: txt(inc.pzc.prio) } : { diag: '', age: '', prio: '' };
       inc.naca = /^[0-7]$/.test(String(inc.naca ?? '')) ? Number(inc.naca) : null;
       inc.favorite = !!inc.favorite;
+      if (inc.todoDone !== undefined) { if (inc.todoDone) inc.todoDone = true; else delete inc.todoDone; }
       inc.einsatzart = inc.einsatzart != null && inc.einsatzart !== '' ? String(inc.einsatzart) : '';
       inc.statKz = inc.statKz != null && inc.statKz !== '' ? String(inc.statKz) : '';
       inc.extraVehicles = Array.isArray(inc.extraVehicles) ? inc.extraVehicles.map(txt).filter(Boolean) : [];
@@ -4666,7 +4668,7 @@ const HOME_MODULES = [
   { id: 'today', label: 'Heute im Dienst', sub: 'aus dem Tagesdienstplan (Portal)' },
   { id: 'weather', label: 'Wetter zur Schicht', sub: 'Temperatur, Regen, Glätte, Gewitter' },
   { id: 'week', label: 'Wochenleiste', sub: 'die nächsten 7 Tage' },
-  { id: 'todo', label: 'Offene Punkte', sub: 'fehlende Angaben zum Nachtragen' },
+  { id: 'todo', label: 'Offene Punkte', sub: 'fehlende Angaben, A/B mit PZC, sonst Alter' },
   { id: 'upcoming', label: 'Kommende Dienste', sub: '' },
   { id: 'recent', label: 'Letzte Einsätze', sub: '' },
   { id: 'stations', label: 'Meine Dienststellen', sub: 'die drei häufigsten' },
@@ -4727,34 +4729,97 @@ function homeTodayHtml(ctx) {
     </div></section>`;
 }
 
-// — Offene Punkte (fehlende Angaben der letzten 45 Tage) —
-function homeTodoHtml(ctx) {
-  const now = ctx.now, since = new Date(+now - 45 * 864e5);
+// — Offene Punkte (fehlende Angaben) —
+/** Code-Buchstabe aus dem Stichwort, z. B. „B1 TRAUMA“ → B (sonst ''). */
+function incCodeLetter(inc) { const m = /^\s*([A-E])(?=\s*\d|\s|-|$)/i.exec(String((inc && inc.alarmCode) || '')); return m ? m[1].toUpperCase() : ''; }
+/** Alle offenen Punkte. A/B-Codes brauchen PZC, Alter und Priorität, alle anderen nur das Alter.
+ *  since: nur Dienste ab diesem Zeitpunkt; withDone: auch als erledigt markierte liefern. */
+function todoItems({ since = null, withDone = false } = {}) {
+  const now = new Date();
   const all = state.services.flatMap((s) => s.incidents || []);
-  const uses = { naca: all.some((i) => i.naca !== null && i.naca !== undefined), pzc: all.some((i) => i.pzc && i.pzc.diag), ea: all.some((i) => i.einsatzart), kz: all.some((i) => i.statKz) };
+  const uses = { naca: all.some((i) => i.naca !== null && i.naca !== undefined), pzc: all.some((i) => i.pzc && (i.pzc.diag || i.pzc.age)), ea: all.some((i) => i.einsatzart), kz: all.some((i) => i.statKz) };
   const items = [];
   state.services.forEach((svc) => {
     const st = parseLocalDt(svc.startAt), en = parseLocalDt(svc.endAt);
-    if (!st || st < since || (en && en > now) || (!en && st > now)) return;
-    if (!svc.isSeg && !svc.vehicle) items.push({ svc, t: `${svc.location || 'Dienst'} · ${st.toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit' })}`, miss: ['Fahrzeug'] });
+    if (!st || (since && st < since) || (en && en > now) || (!en && st > now)) return;
+    const day = st.toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit', year: '2-digit' });
+    if (!svc.isSeg && !svc.vehicle && (withDone || !svc.todoDone)) items.push({ svc, st, done: !!svc.todoDone, t: svc.location || 'Dienst', day, miss: ['Fahrzeug'] });
     (svc.incidents || []).forEach((inc) => {
-      const miss = [];
+      if (inc.todoDone && !withDone) return;
+      const miss = [], p = inc.pzc || {};
+      const ab = ['A', 'B'].includes(incCodeLetter(inc));
+      if (uses.pzc) {
+        if (ab) { if (!p.diag) miss.push('PZC'); if (!p.age) miss.push('Alter'); if (!p.prio) miss.push('Prio'); }
+        else if (!p.age) miss.push('Alter');
+      }
       if (uses.naca && (inc.naca === null || inc.naca === undefined)) miss.push('NACA');
-      if (uses.pzc && !(inc.pzc && inc.pzc.diag)) miss.push('PZC');
       if (uses.ea && !inc.einsatzart) miss.push('Einsatzart');
       if (uses.kz && !inc.statKz) miss.push('Statistik-KZ');
       if (inc.from && !inc.to) miss.push('Ziel');
       if (inc.ff && !inc.ff.km) miss.push('Fernfahrt-km');
-      if (miss.length) items.push({ svc, inc, t: `${inc.alarmCode || 'Einsatz'} · ${st.toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit' })}`, miss });
+      if (miss.length) items.push({ svc, inc, st, done: !!inc.todoDone, t: inc.alarmCode || 'Einsatz', code: incCodeLetter(inc), day, miss });
     });
   });
-  if (!items.length) return '';
-  items.sort((a, b) => (b.svc.startAt || '').localeCompare(a.svc.startAt || ''));
-  const shown = items.slice(0, 5);
-  return `<section class="hm-section"><div class="hm-section-hd"><span>Offene Punkte</span><span class="hm-sub">${items.length}</span></div>
-    <div class="hm-card hm-todo">${shown.map((x) => `<button type="button" class="hm-todo-row" ${x.inc ? `data-todo-svc="${escHtml(x.svc.id)}" data-todo-inc="${escHtml(x.inc.id)}"` : `data-open-svc="${escHtml(x.svc.id)}"`}>
-      <span class="hm-todo-t">${escHtml(x.t)}</span><span class="hm-todo-m">fehlt: ${escHtml(x.miss.join(', '))}</span><span class="hm-chev" aria-hidden="true">›</span></button>`).join('')}
-      ${items.length > shown.length ? `<p class="hm-muted">… und ${items.length - shown.length} weitere (letzte 45 Tage)</p>` : ''}</div></section>`;
+  return items.sort((a, b) => b.st - a.st);
+}
+const todoRowHtml = (x, { withDone = false } = {}) => `<div class="hm-todo-row${x.done ? ' is-done' : ''}">
+  <button type="button" class="hm-todo-open" ${x.inc ? `data-todo-svc="${escHtml(x.svc.id)}" data-todo-inc="${escHtml(x.inc.id)}"` : `data-open-svc="${escHtml(x.svc.id)}"`}>
+    <span class="hm-todo-t">${x.code ? `<em class="hm-todo-code is-${x.code.toLowerCase()}">${x.code}</em>` : ''}${escHtml(x.t)} <small>· ${escHtml(x.day)}</small></span>
+    <span class="hm-todo-m">${x.done ? 'als erledigt markiert' : 'fehlt: ' + escHtml(x.miss.join(', '))}</span></button>
+  <button type="button" class="hm-todo-done" data-todo-done="${escHtml(x.svc.id)}${x.inc ? '|' + escHtml(x.inc.id) : ''}" aria-label="${x.done ? 'Wieder offen' : 'Als erledigt markieren'}" title="${x.done ? 'Wieder offen' : 'Erledigt (auch ohne Angaben)'}">${x.done ? '↺' : '✓'}</button></div>`;
+/** Offenen Punkt als erledigt markieren bzw. wieder öffnen. */
+function toggleTodoDone(ref) {
+  const [sid, iid] = String(ref).split('|');
+  const svc = state.services.find((x) => x.id === sid); if (!svc) return;
+  const obj = iid ? (svc.incidents || []).find((i) => i.id === iid) : svc; if (!obj) return;
+  if (obj.todoDone) delete obj.todoDone; else obj.todoDone = true;
+  saveState();
+}
+function homeTodoHtml(ctx) {
+  const recent = todoItems({ since: new Date(+ctx.now - 45 * 864e5) });
+  const total = todoItems().length;
+  if (!recent.length && !total) return '';
+  return `<section class="hm-section"><div class="hm-section-hd"><span>Offene Punkte</span><button type="button" class="hm-link" data-todo-all>Alle (${total}) ›</button></div>
+    <div class="hm-card hm-todo">${recent.length ? recent.slice(0, 5).map((x) => todoRowHtml(x)).join('') : '<p class="hm-muted">In den letzten 45 Tagen ist alles erledigt.</p>'}
+      ${recent.length > 5 ? `<button type="button" class="hm-todo-more" data-todo-all>… und ${recent.length - 5} weitere aus den letzten 45 Tagen</button>` : ''}</div></section>`;
+}
+/** Seite mit allen offenen Punkten (nach Monat), Filter nach fehlender Angabe, erledigte ein-/ausblendbar. */
+function openTodoAll() {
+  let filter = '', showDone = false;
+  document.querySelectorAll('.td-ov').forEach((x) => x.remove());
+  const ov = document.createElement('div');
+  ov.className = 'dialog-overlay lp-ov td-ov'; ov.style.zIndex = '990'; // unter den Dialogen (Einsatz öffnen/bearbeiten erscheint darüber)
+  const render = () => {
+    const all = todoItems({ withDone: true });
+    const open = all.filter((x) => !x.done);
+    const kinds = countTop(open.flatMap((x) => x.miss), 12);
+    const list = all.filter((x) => (showDone || !x.done) && (!filter || x.miss.includes(filter)));
+    const groups = new Map();
+    list.forEach((x) => { const k = x.st.toLocaleDateString('de-AT', { month: 'long', year: 'numeric' }); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(x); });
+    const sc = ov.querySelector('.lp-body') ? ov.querySelector('.lp-body').scrollTop : 0;
+    ov.innerHTML = `<div class="dialog-box lp-box td-box" style="--mc:#ff9f0a">
+      <div class="lp-head"><span class="lp-ic">📝</span><div class="lp-head-t"><h3>Offene Punkte</h3><span>${open.length} offen${all.length - open.length ? ` · ${all.length - open.length} erledigt` : ''}</span></div><button class="dialog-close lp-x" aria-label="Schließen">✕</button></div>
+      <div class="dialog-body lp-body">
+        <p class="cp-line">A- und B-Codes brauchen PZC, Alter und Priorität, alle anderen Einsätze nur das Alter. Mit ✓ markierst du einen Punkt als erledigt – auch wenn er leer bleibt.</p>
+        <div class="td-filters"><button type="button" class="sf-chip${!filter ? ' active' : ''}" data-td-f="">Alle</button>${kinds.map(([k, n]) => `<button type="button" class="sf-chip${filter === k ? ' active' : ''}" data-td-f="${escHtml(k)}">${escHtml(k)} · ${n}</button>`).join('')}</div>
+        <label class="pi-chg td-showdone"><input type="checkbox" id="td-done"${showDone ? ' checked' : ''}><span>Erledigte anzeigen</span></label>
+        ${list.length ? [...groups].map(([m, xs]) => `<div class="cp-sub">${escHtml(m)} · ${xs.length}</div><div class="hm-card hm-todo">${xs.map((x) => todoRowHtml(x)).join('')}</div>`).join('') : '<p class="sx-empty">Nichts offen. 🎉</p>'}
+        ${open.length && !filter ? `<div class="ms-actions"><button type="button" class="btn-secondary" id="td-all-done">Alle ${open.length} als erledigt markieren</button></div>` : ''}
+      </div></div>`;
+    ov.querySelector('.lp-body').scrollTop = sc;
+    ov.querySelector('.dialog-close').onclick = close;
+    ov.querySelectorAll('[data-td-f]').forEach((b) => b.addEventListener('click', () => { filter = b.dataset.tdF; render(); }));
+    ov.querySelector('#td-done').addEventListener('change', (e) => { showDone = e.target.checked; render(); });
+    ov.querySelectorAll('[data-todo-done]').forEach((b) => b.addEventListener('click', () => { toggleTodoDone(b.dataset.todoDone); render(); }));
+    ov.querySelectorAll('[data-todo-inc]').forEach((b) => b.addEventListener('click', () => openIncidentView(b.dataset.todoSvc, b.dataset.todoInc)));
+    ov.querySelectorAll('[data-open-svc]').forEach((b) => b.addEventListener('click', () => { close(); setTimeout(() => { switchTab('dienste'); openServiceDetail(b.dataset.openSvc); }, 220); }));
+    const ad = ov.querySelector('#td-all-done');
+    if (ad) ad.onclick = () => { if (!confirm(`Alle ${open.length} offenen Punkte als erledigt markieren?`)) return; open.forEach((x) => { (x.inc || x.svc).todoDone = true; }); saveState(); render(); };
+  };
+  const close = () => { ov.classList.add('closing'); setTimeout(() => ov.remove(), 200); if (activeTab === 'home') renderHome().catch(() => {}); };
+  ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
+  render();
+  document.body.appendChild(ov);
 }
 
 // — Wochenleiste (heute + 6 Tage) —
@@ -4951,6 +5016,8 @@ function bindHomeEvents(container) {
     el.addEventListener('click', () => { if (!navAnimating) switchTab(el.dataset.goto); });
   });
   container.querySelectorAll('[data-todo-inc]').forEach((el) => el.addEventListener('click', () => openIncidentView(el.dataset.todoSvc, el.dataset.todoInc)));
+  container.querySelectorAll('[data-todo-all]').forEach((el) => el.addEventListener('click', openTodoAll));
+  container.querySelectorAll('[data-todo-done]').forEach((el) => el.addEventListener('click', (e) => { e.stopPropagation(); toggleTodoDone(el.dataset.todoDone); renderHome().catch(() => {}); }));
   fillHomeWeather(container).catch(() => {});
 }
 
@@ -5137,7 +5204,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 181;
+const APP_VERSION = 182;
 const APP_VERSION_DATE = '26.11.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',
