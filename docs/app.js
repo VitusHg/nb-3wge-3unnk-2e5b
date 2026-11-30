@@ -4803,7 +4803,7 @@ function openTodoAll() {
         <p class="cp-line">A- und B-Codes brauchen PZC, Alter und Priorität, alle anderen Einsätze nur das Alter. Mit ✓ markierst du einen Punkt als erledigt – auch wenn er leer bleibt.</p>
         <div class="td-filters"><button type="button" class="sf-chip${!filter ? ' active' : ''}" data-td-f="">Alle</button>${kinds.map(([k, n]) => `<button type="button" class="sf-chip${filter === k ? ' active' : ''}" data-td-f="${escHtml(k)}">${escHtml(k)} · ${n}</button>`).join('')}</div>
         <label class="pi-chg td-showdone"><input type="checkbox" id="td-done"${showDone ? ' checked' : ''}><span>Erledigte anzeigen</span></label>
-        ${list.length ? [...groups].map(([m, xs]) => `<div class="cp-sub">${escHtml(m)} · ${xs.length}</div><div class="hm-card hm-todo">${xs.map((x) => todoRowHtml(x)).join('')}</div>`).join('') : '<p class="sx-empty">Nichts offen. 🎉</p>'}
+        ${list.length ? `<div class="td-groups">${[...groups].map(([m, xs]) => `<div class="td-group"><div class="cp-sub">${escHtml(m)} · ${xs.length}</div><div class="hm-card hm-todo">${xs.map((x) => todoRowHtml(x)).join('')}</div></div>`).join('')}</div>` : '<p class="sx-empty">Nichts offen. 🎉</p>'}
         ${open.length && !filter ? `<div class="ms-actions"><button type="button" class="btn-secondary" id="td-all-done">Alle ${open.length} als erledigt markieren</button></div>` : ''}
       </div></div>`;
     ov.querySelector('.lp-body').scrollTop = sc;
@@ -5204,7 +5204,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 182;
+const APP_VERSION = 183;
 const APP_VERSION_DATE = '26.11.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',

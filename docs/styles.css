@@ -4741,3 +4741,13 @@ button.cp-act { border: none; font: inherit; font-size: 13px; font-weight: 600; 
 .td-showdone { margin-bottom: 6px; }
 .td-box .pi-chg { flex-direction: row !important; align-items: center; }
 .td-box .pi-chg input { width: 20px; height: 20px; flex: none; accent-color: var(--accent); }
+/* Große Popups am Computer: mehr Platz */
+.td-groups { display: flex; flex-direction: column; }
+.td-group { min-width: 0; }
+@media (min-width: 900px) {
+  .td-ov .td-box { max-width: min(1080px, 94vw); width: min(1080px, 94vw); max-height: 90vh; }
+  .td-ov .td-groups { display: grid; grid-template-columns: 1fr 1fr; column-gap: 18px; align-items: start; }
+  .td-ov .td-box .cp-line { max-width: 760px; }
+  .pi-ov .pi-box { max-width: min(900px, 94vw); width: min(900px, 94vw); max-height: 90vh; }
+  .pi-ov .pi-list .pi-row { grid-template-columns: 110px 110px 1fr; }
+}
