@@ -4672,16 +4672,23 @@ const HOME_MODULES = [
   { id: 'stations', label: 'Meine Dienststellen', sub: 'die drei häufigsten' },
   { id: 'stats', label: 'Zahlen', sub: 'Dienstjahr und Monat' },
 ];
+/** Gespeicherte Anordnung: { at, mods: [{ id, on }] } (früher nur die Liste). */
+function homeLayoutStored() {
+  try { const v = JSON.parse(lsGet(HOME_LAYOUT_KEY, 'null')); return Array.isArray(v) ? { at: 0, mods: v } : v && Array.isArray(v.mods) ? v : null; } catch (_) { return null; }
+}
 function homeLayout() {
-  let saved = [];
-  try { saved = JSON.parse(lsGet(HOME_LAYOUT_KEY, '[]')) || []; } catch (_) {}
+  const saved = (homeLayoutStored() || {}).mods || [];
   const known = new Map(HOME_MODULES.map((m) => [m.id, m]));
   const out = saved.filter((x) => x && known.has(x.id)).map((x) => ({ id: x.id, on: x.on !== false }));
   // neue Module an ihrer Standardposition einfügen
   HOME_MODULES.forEach((m, i) => { if (!out.some((x) => x.id === m.id)) out.splice(Math.min(i, out.length), 0, { id: m.id, on: true }); });
   return out;
 }
-const saveHomeLayout = (l) => lsSet(HOME_LAYOUT_KEY, JSON.stringify(l.map(({ id, on }) => ({ id, on }))));
+/** Anordnung speichern und sofort mit den anderen Geräten abgleichen (bei Konflikt gewinnt die neuere). */
+function saveHomeLayout(l) {
+  lsSet(HOME_LAYOUT_KEY, JSON.stringify({ at: Date.now(), mods: l.map(({ id, on }) => ({ id, on })) }));
+  try { syncNoteChange(); } catch (_) {}
+}
 
 /** Dienst, um den es gerade geht: laufend, sonst der nächste (Tagebuch oder Dienstplan). */
 function homeFocus(ctx) {
@@ -5130,7 +5137,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 180;
+const APP_VERSION = 181;
 const APP_VERSION_DATE = '26.11.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',
@@ -5733,7 +5740,7 @@ function settingsPageStartseite(el, title) {
   el.querySelectorAll('[data-hl-on]').forEach((c) => c.addEventListener('change', () => { const l = homeLayout(); l[+c.dataset.hlOn].on = c.checked; redo(l); }));
   el.querySelectorAll('[data-hl-up]').forEach((b) => b.addEventListener('click', () => { const l = homeLayout(), i = +b.dataset.hlUp; [l[i - 1], l[i]] = [l[i], l[i - 1]]; redo(l); }));
   el.querySelectorAll('[data-hl-down]').forEach((b) => b.addEventListener('click', () => { const l = homeLayout(), i = +b.dataset.hlDown; [l[i + 1], l[i]] = [l[i], l[i + 1]]; redo(l); }));
-  el.querySelector('#hl-reset').onclick = () => { lsSet(HOME_LAYOUT_KEY, null); renderSettingsPage(); };
+  el.querySelector('#hl-reset').onclick = () => { saveHomeLayout(HOME_MODULES.map((m) => ({ id: m.id, on: true }))); renderSettingsPage(); };
 }
 function settingsPagePortal(el, title) {
   const code = portalBookmarkletCode();
@@ -12722,6 +12729,8 @@ function syncMerge(baseObj, ours, theirs, choices = {}) {
     resolve(path, b, o, t) {
       const key = path.join('/');
       // Geräte-Einstellungen nicht nachfragen: Zeitstempel → jüngerer, sonst dieses Gerät
+      // Startseiten-Anordnung: die zuletzt geänderte gilt auf allen Geräten
+      if (path[0] === 'ls' && path[1] === HOME_LAYOUT_KEY) { const at = (x) => { try { return (JSON.parse(x) || {}).at || 0; } catch (_) { return 0; } }; return o === undefined ? t : t === undefined ? o : at(t) > at(o) ? t : o; }
       if (path[0] === 'ls') return /^\d{10,}$/.test(String(o)) && /^\d{10,}$/.test(String(t)) ? String(Math.max(+o, +t)) : (o === undefined ? t : o);
       conflicts.push({ key, path, ours: o, theirs: t });
       return choices[key] === 'theirs' ? t : o;
