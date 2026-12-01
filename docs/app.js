@@ -5328,7 +5328,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 185;
+const APP_VERSION = 186;
 const APP_VERSION_DATE = '01.12.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',
@@ -6476,6 +6476,8 @@ function renderVehiclesPopupContent() {
       <input type="text" id="new-vehicle-name" class="settings-code-input" placeholder="Neues Fahrzeug, z. B. RTW 1/23" autocomplete="off">
       <button id="btn-add-vehicle" class="btn-secondary settings-add-btn" aria-label="Fahrzeug hinzufügen">+</button>
     </div>
+    ${(() => { const sug = vehicleRenameSuggestions(); return sug.length ? `<div class="veh-sug"><div class="veh-sug-hd"><b>Wie im Tagesdienstplan benennen?</b><button type="button" class="btn-secondary" id="veh-sug-all">Alle ${sug.length} umbenennen</button></div>
+      ${sug.slice(0, 12).map(([o, nw]) => `<div class="veh-sug-row"><span>${escHtml(o)} → <b>${escHtml(nw)}</b></span><button type="button" class="btn-ghost" data-veh-sug="${escHtml(o)}" data-veh-to="${escHtml(nw)}">Umbenennen</button></div>`).join('')}${sug.length > 12 ? `<small>… und ${sug.length - 12} weitere</small>` : ''}</div>` : ''; })()}
     <input type="search" id="vehicle-filter" class="settings-filter-input" placeholder="Fahrzeuge filtern…" value="${escHtml(_vehicleFilter)}" style="margin-top:6px">
     <div class="settings-code-list" id="vehicle-assign-list" style="margin-top:4px"></div>`;
   refreshVehicleCatList();
@@ -6494,6 +6496,15 @@ function renderVehiclesPopupContent() {
     input.value = ''; _vehicleFilter = ''; renderVehiclesPopupContent();
   };
   popup.querySelector('#btn-add-vehicle').addEventListener('click', addVehicle);
+  popup.querySelectorAll('[data-veh-sug]').forEach((b) => b.addEventListener('click', () => { const n = renameVehicle(b.dataset.vehSug, b.dataset.vehTo); afterVehicleRename(); toast(`Umbenannt in ${b.dataset.vehTo}${n ? ` · ${n} Dienst${n === 1 ? '' : 'e'}` : ''}.`, 'success', 1800); }));
+  const sa = popup.querySelector('#veh-sug-all');
+  if (sa) sa.onclick = () => {
+    const sug = vehicleRenameSuggestions();
+    if (!confirm(`${sug.length} Fahrzeuge so benennen wie im Tagesdienstplan?\n\n${sug.slice(0, 8).map(([o, nw]) => `${o} → ${nw}`).join('\n')}${sug.length > 8 ? '\n…' : ''}`)) return;
+    let n = 0; sug.forEach(([o, nw]) => { n += renameVehicle(o, nw); });
+    lsSet(PORTAL_VEHFMT_KEY, 'full'); // künftige Übernahmen aus dem Portal ebenfalls mit Typ
+    afterVehicleRename(); toast(`${sug.length} Fahrzeuge umbenannt · ${n} Dienste angepasst.`, 'success', 2600);
+  };
   popup.querySelector('#new-vehicle-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addVehicle(); } });
 }
 
@@ -6513,6 +6524,43 @@ async function renderIconCacheRow() {
     else if (r) toast('Grafiken gespeichert.', 'success', 1800);
     renderIconCacheRow();
   });
+}
+
+/** Fahrzeug zentral umbenennen: Dienste, weitere Einsatzmittel, Icon-Zuweisung. Gibt die Zahl geänderter Dienste zurück.
+ *  Gibt es den neuen Namen schon, werden beide zusammengeführt (Icon des Ziels bleibt, sonst das bisherige). */
+function renameVehicle(oldName, newName) {
+  const from = String(oldName || '').trim(), to = toDisplayName(newName);
+  if (!from || !to || from === to) return 0;
+  let n = 0;
+  state.services.forEach((svc) => {
+    let hit = false;
+    if (sameName(svc.vehicle, from)) { svc.vehicle = to; hit = true; }
+    (svc.incidents || []).forEach((inc) => {
+      if (!Array.isArray(inc.extraVehicles) || !inc.extraVehicles.some((v) => sameName(v, from))) return;
+      inc.extraVehicles = [...new Set(inc.extraVehicles.map((v) => (sameName(v, from) ? to : v)))]; hit = true;
+    });
+    if (hit) n++;
+  });
+  const va = state.vehicleAssignments = state.vehicleAssignments || {};
+  const oldKey = Object.keys(va).find((k) => sameName(k, from));
+  const newKey = Object.keys(va).find((k) => sameName(k, to) && !sameName(k, from));
+  const icon = (newKey && va[newKey]) || (oldKey ? va[oldKey] : null) || null;
+  if (oldKey !== undefined) delete va[oldKey];
+  if (newKey !== undefined && newKey !== to) delete va[newKey];
+  va[to] = icon;
+  return n;
+}
+/** Vorschläge aus gespeicherten Tagesdienstplänen: „1821“ → „RTW 1821“ (Typ + Nummer wie im Portal). */
+function vehicleRenameSuggestions() {
+  const full = new Map();
+  const rows = [...Object.values(state.portalPlans || {}).flatMap((p) => p.rows || []), ...state.services.flatMap((s) => (s.tdp && s.tdp.rows) || [])];
+  rows.forEach((r) => { if (r && r.nr && r.u) { const k = String(r.nr).trim().toLowerCase(); if (!full.has(k)) full.set(k, `${String(r.u).trim()} ${String(r.nr).trim()}`); } });
+  const names = [...new Set([...allVehicleNames(), ...allIncidentsFlat().flatMap((i) => i.extraVehicles || [])])];
+  return names.filter((v) => full.has(v.trim().toLowerCase()) && !sameName(full.get(v.trim().toLowerCase()), v)).map((v) => [v, full.get(v.trim().toLowerCase())]);
+}
+function afterVehicleRename() {
+  saveState(); renderVehiclesPopupContent(); renderServiceList(); if (selectedServiceId) renderServiceDetail();
+  if (activeTab === 'home') renderHome().catch(() => {});
 }
 
 let _vcatFilter = '';
@@ -6570,6 +6618,7 @@ function refreshVehicleAssignList() {
           <option value="">kein Icon</option>
           ${cats.map((c) => `<option value="${escHtml(c.id)}"${c.id === curId ? ' selected' : ''}>${escHtml(c.name)}</option>`).join('')}
         </select>
+        <button type="button" class="btn-code-ren" data-veh-ren="${escHtml(v)}" title="Umbenennen" aria-label="${escHtml(v)} umbenennen">✎</button>
         <button class="btn-code-del" data-veh="${escHtml(v)}" title="${used.has(v) ? 'Zuweisung entfernen' : 'Löschen'}" aria-label="${escHtml(v)} entfernen">✕</button>
       </div>`;
     }).join('')
@@ -6582,6 +6631,26 @@ function refreshVehicleAssignList() {
     const src = vehicleIconSrc(sel.dataset.veh);
     icon.innerHTML = src ? `<img src="${escHtml(src)}" alt="">` : '—';
     renderServiceList(); if (selectedServiceId) renderServiceDetail();
+  }));
+  el.querySelectorAll('[data-veh-ren]').forEach((btn) => btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const old = btn.dataset.vehRen;
+    const txt = btn.closest('.code-item').querySelector('.code-item-text');
+    txt.innerHTML = `<input type="text" class="settings-code-input veh-ren-input" value="${escHtml(old)}" autocomplete="off" aria-label="Neuer Name für ${escHtml(old)}">`;
+    const inp = txt.querySelector('input'); inp.focus(); inp.select();
+    let done = false;
+    const commit = (ok) => {
+      if (done) return; done = true;
+      const nw = inp.value.trim();
+      if (!ok || !nw || nw === old) { refreshVehicleAssignList(); return; }
+      const exists = allVehicleNames().some((v) => sameName(v, nw) && !sameName(v, old));
+      const cnt = state.services.filter((s) => sameName(s.vehicle, old) || (s.incidents || []).some((i) => (i.extraVehicles || []).some((x) => sameName(x, old)))).length;
+      if ((exists || cnt) && !confirm(`„${old}“ in „${nw}“ umbenennen?${cnt ? `\n${cnt} Dienst${cnt === 1 ? '' : 'e'} werden angepasst.` : ''}${exists ? `\n„${nw}“ gibt es schon – beide werden zusammengeführt.` : ''}`)) { refreshVehicleAssignList(); return; }
+      const n = renameVehicle(old, nw); afterVehicleRename();
+      toast(`Umbenannt in ${nw}${n ? ` · ${n} Dienst${n === 1 ? '' : 'e'}` : ''}.`, 'success', 1800);
+    };
+    inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); commit(true); } else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); commit(false); } });
+    inp.addEventListener('blur', () => setTimeout(() => commit(true), 120));
   }));
   el.querySelectorAll('.btn-code-del').forEach((btn) => btn.addEventListener('click', () => {
     if (state.vehicleAssignments) delete state.vehicleAssignments[btn.dataset.veh];

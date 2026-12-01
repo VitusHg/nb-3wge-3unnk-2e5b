@@ -4806,3 +4806,15 @@ button.cp-act { border: none; font: inherit; font-size: 13px; font-weight: 600; 
 .tdp-saved .cp-sub { width: 100%; }
 .ppv-ov .ms-actions { flex-wrap: wrap; }
 .ppv-ov .ms-actions a.btn-primary { text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
+
+/* Fahrzeuge umbenennen */
+.btn-code-ren { flex: none; width: 32px; height: 32px; border: none; border-radius: 50%; background: var(--fill); color: var(--text2); font-size: 15px; cursor: pointer; }
+.veh-ren-input { width: 100%; min-width: 0; box-sizing: border-box; }
+.veh-sug { margin: 8px 0 4px; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--accent) 10%, var(--fill)); display: flex; flex-direction: column; gap: 4px; }
+.veh-sug-hd { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; font-size: 14px; }
+.veh-sug-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
+.veh-sug-row .btn-ghost { padding: 4px 8px; font-size: 13px; }
+.veh-sug small { color: var(--text2); }
+#vehicle-assign-list .code-item-text { min-width: 84px; flex: 1 0 84px; }
+#vehicle-assign-list .code-item-icon { width: 56px; }
+#vehicle-assign-list .code-item-select { max-width: 120px; min-width: 0; }
