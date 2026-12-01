@@ -5328,7 +5328,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 188;
+const APP_VERSION = 189;
 const APP_VERSION_DATE = '01.12.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',
@@ -13257,10 +13257,13 @@ function calLink(cfg = calCfg(), webcal = false) {
 }
 /** Zusatzinfos je Einsatz im Abo (wählbar; Patientendaten nur auf ausdrücklichen Wunsch). */
 const CAL_INC_FIELDS = [
-  ['zeit', 'Uhrzeit', 'erste–letzte erfasste Zeit'], ['ea', 'Einsatzart', ''], ['kz', 'Statistik-KZ', ''], ['veh', 'Weitere Einsatzmittel', ''],
+  ['zeit', 'Uhrzeit', 'erste–letzte erfasste Zeit, hinter dem Stichwort'], ['ea', 'Einsatzart', ''], ['kz', 'Statistik-KZ', ''], ['veh', 'Weitere Einsatzmittel', ''],
   ['route', 'Start → Ziel', 'kann Adressen enthalten'], ['pzc', 'PZC', 'Diagnose, Alter, Priorität – Patientendaten'], ['naca', 'NACA', 'Patientendaten'], ['note', 'Notiz', 'kann Patientendaten enthalten'],
 ];
-const CAL_INC_DEFAULT = ['zeit', 'ea', 'kz', 'veh'];
+const CAL_INC_DEFAULT = ['ea', 'kz', 'veh', 'note'];
+/** Beschreibung zusätzlich als HTML (Outlook stellt Zeilenumbrüche damit zuverlässig dar). */
+const calHtml = (t) => '<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 3.2//EN"><html><body><p style="font-family:Segoe UI,Arial,sans-serif;font-size:11pt">'
+  + String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1">$1</a>').replace(/\n\n/g, '</p><p style="font-family:Segoe UI,Arial,sans-serif;font-size:11pt">').replace(/\n/g, '<br>') + '</p></body></html>';
 function calIncFields() { const c = calCfg(); return c && Array.isArray(c.inc) ? c.inc.filter((k) => CAL_INC_FIELDS.some(([x]) => x === k)) : CAL_INC_DEFAULT; }
 function setCalIncFields(list) { const c = calCfg(); if (!c) return; lsSet(CAL_FEED_KEY, JSON.stringify({ ...c, inc: list })); syncNoteChange(); }
 const CAL_VER_KEY = 'etb_cal_ver'; // je Termin: Inhalts-Prüfsumme + Zeitpunkt der letzten Änderung (nur lokal)
@@ -13275,34 +13278,43 @@ function buildFeedIcs() {
   let ver = {}; try { ver = JSON.parse(lsGet(CAL_VER_KEY) || '{}') || {}; } catch (_) {}
   const nextVer = {}, now = Date.now();
   const out = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Einsatztagebuch//DE'];
+  // Ort → Dienststellen-ID, damit der Worker auch bei geplanten Diensten den Tagesdienstplan verlinken kann
+  const locs = new Set([...(state.dienststellen || []).map((d) => d.name), ...state.services.map((x) => x.location), ...((readIcsCache() || {}).shifts || []).flatMap((sh) => [sh.location, sh.abteilung])].filter(Boolean));
+  for (const l of locs) { const d = findAbteilung({ location: l }); if (d && d.deptId) out.push(`X-ETB-DEPT:${encodeURIComponent(l.trim().toLowerCase())}=${encodeURIComponent(d.deptId)}`); }
+  const one = (v) => String(v == null ? '' : v).replace(/\s*\r?\n\s*/g, ' / ').replace(/\s+/g, ' ').trim(); // jede Angabe genau eine Zeile
+  // Ein Einsatz = ein Block, jede Angabe in einer eigenen Zeile (ohne Einrückung, die Kalender unterschiedlich darstellen)
   const incText = (i) => {
-    const t = i.times || {}, st = INC_TIME_STEPS.filter(([k]) => t[k]).map(([k]) => t[k]);
-    const head = `${i.lights ? '🔵' : '⚪'} ${i.alarmCode || 'Einsatz'}${fields.has('zeit') && st.length ? ` · ${st[0]}${st.length > 1 ? '–' + st[st.length - 1] : ''}` : ''}`;
-    const d = [], p = i.pzc || {};
-    const kz = [fields.has('ea') && i.einsatzart ? 'Einsatzart: ' + kennzahlLabel(EINSATZART_MAP, i.einsatzart) : '', fields.has('kz') && i.statKz ? 'Statistik-KZ: ' + kennzahlLabel(STATKZ_MAP, i.statKz) : ''].filter(Boolean);
-    if (kz.length) d.push(kz.join(' · '));
-    if (fields.has('route') && (i.from || i.to)) d.push(`${i.from || '—'} → ${i.to || '—'}`);
-    if (fields.has('veh') && (i.extraVehicles || []).length) d.push('Weitere Einsatzmittel: ' + i.extraVehicles.join(', '));
-    const pat = [fields.has('pzc') && (p.diag || p.age || p.prio) ? 'PZC: ' + pzcFullLabel(p.diag, p.age, p.prio) : '', fields.has('naca') && i.naca !== null && i.naca !== undefined && i.naca !== '' ? 'NACA ' + i.naca : ''].filter(Boolean);
-    if (pat.length) d.push(pat.join(' · '));
-    if (fields.has('note') && i.note) d.push(i.note.replace(/\s*\n\s*/g, ' / '));
-    return [head, ...d.map((x) => '   ' + x)].join('\n');
+    const t = i.times || {}, st = INC_TIME_STEPS.filter(([k]) => t[k]).map(([k]) => t[k]), p = i.pzc || {};
+    const lines = [`${i.lights ? '🔵' : '⚪'} ${one(i.alarmCode) || 'Einsatz'}${fields.has('zeit') && st.length ? ` · ${st[0]}${st.length > 1 ? '–' + st[st.length - 1] : ''}` : ''}`];
+    if (fields.has('ea') && i.einsatzart) lines.push('Einsatzart: ' + one(kennzahlLabel(EINSATZART_MAP, i.einsatzart)));
+    if (fields.has('kz') && i.statKz) lines.push('Statistik-KZ: ' + one(kennzahlLabel(STATKZ_MAP, i.statKz)));
+    if (fields.has('veh') && (i.extraVehicles || []).length) lines.push('Weitere Einsatzmittel: ' + i.extraVehicles.map(one).join(', '));
+    if (fields.has('route') && (i.from || i.to)) lines.push(`Start → Ziel: ${one(i.from) || '—'} → ${one(i.to) || '—'}`);
+    if (fields.has('pzc') && (p.diag || p.age || p.prio)) lines.push('PZC: ' + one(pzcFullLabel(p.diag, p.age, p.prio)));
+    if (fields.has('naca') && i.naca !== null && i.naca !== undefined && i.naca !== '') lines.push('NACA: ' + i.naca);
+    if (fields.has('note') && one(i.note)) lines.push('Notiz: ' + one(i.note));
+    return lines.join('\n');
   };
   for (const x of list) {
     const a = parseLocalDt(x.startAt), e = parseLocalDt(x.endAt) || a;
     if (!a) continue;
     const incs = incidentsNewestFirst(x.incidents || []).slice().reverse();
-    // Reihenfolge: Besatzung · Dienstplan-Änderungen · Einsätze (mit den gewählten Zusatzinfos)
+    // Reihenfolge: Besatzung · Tagesdienstplan-Link · Einsätze · Dienstplan-Verlauf (chronologisch)
     const sec = [];
-    if ((x.colleagues || []).length && !x.isSeg) sec.push(x.colleagues.join(', '));
-    const plog = (x.planLog || []).filter((l) => !String(l.id).startsWith('portal-')); // ohne Tagesdienstplan-Einträge
-    if (plog.length) sec.push(['Änderungen im Dienstplan:', ...plog.map((l) => '• ' + l.txt)].join('\n'));
-    if (incs.length) { const parts = incs.map(incText); sec.push(`${incs.length} ${incs.length === 1 ? 'Einsatz' : 'Einsätze'}\n` + parts.join(parts.some((t) => t.includes('\n')) ? '\n\n' : '\n')); }
+    const top = [];
+    if ((x.colleagues || []).length && !x.isSeg) top.push(x.colleagues.map(one).join(', '));
+    const tdp = x.isSeg ? null : dienstplanUrl(x);
+    if (tdp) top.push('Tagesdienstplan: ' + tdp);
+    if (top.length) sec.push(top.join('\n'));
+    if (incs.length) sec.push(`${incs.length} ${incs.length === 1 ? 'Einsatz' : 'Einsätze'}:\n\n` + incs.map(incText).join('\n\n'));
+    const plog = (x.planLog || []).filter((l) => !String(l.id).startsWith('portal-')).slice().sort((m, n) => (m.at || 0) - (n.at || 0));
+    if (plog.length) sec.push(['Verlauf im Dienstplan:', ...plog.map((l) => '• ' + one(l.txt))].join('\n'));
+    const descTxt = sec.join('\n\n');
     const uid = `${String(x.id).replace(/[^A-Za-z0-9_-]/g, '')}@einsatztagebuch`;
     const body = [`DTSTART:${utc(a)}`, `DTEND:${utc(e > a ? e : new Date(+a + 3600e3))}`,
       `SUMMARY:${esc(x.isSeg ? `SEG · ${(incs[0] || {}).alarmCode || 'Einsatz'}` : x.vehicle || 'Dienst')}`,
       ...(x.location && !x.isSeg ? [`LOCATION:${esc(x.location)}`] : []), // SEG: Ort kann eine Einsatzadresse sein
-      ...(sec.length ? [`DESCRIPTION:${esc(sec.join('\n\n'))}`] : [])];
+      ...(descTxt ? [`DESCRIPTION:${esc(descTxt)}`, `X-ALT-DESC;FMTTYPE=text/html:${esc(calHtml(descTxt))}`] : [])];
     const h = calHash(body.join('\n'));
     const v = ver[uid] && ver[uid].h === h ? ver[uid] : { h, at: now };
     nextVer[uid] = v;
@@ -13605,7 +13617,7 @@ function settingsPageKonto(el, title) {
           <button type="button" class="set-row set-action" id="cal-new"><span class="set-row-text set-row-title">Neuen Link erzeugen</span></button>
           <button type="button" class="set-row set-destructive" id="cal-off"><span class="set-row-text set-row-title">Abo beenden</span></button>
         </div>
-        <p class="set-group-footer is-keep">Alle Dienste aus dem Tagebuch mit Fahrzeug, Dienststelle, Zeiten, Besatzung, Dienstplan-Änderungen und Einsätzen (mit den gewählten Zusatzinfos), dazu geplante Dienste aus dem Dienstplan. Geänderte Termine bekommen eine neue Version, damit der Kalender sie übernimmt – Outlook ruft Abos trotzdem nur alle paar Stunden ab. Derselbe Link gilt auf allen angemeldeten Geräten; wer ihn hat, kann den Kalender lesen.</p>
+        <p class="set-group-footer is-keep">Alle Dienste aus dem Tagebuch: Besatzung, Tagesdienstplan-Link, Einsätze mit den gewählten Zusatzinfos und der Verlauf im Dienstplan, dazu geplante Dienste aus dem Dienstplan. Geänderte Termine bekommen eine neue Version, damit der Kalender sie übernimmt – Outlook ruft Abos trotzdem nur alle paar Stunden ab. Derselbe Link gilt auf allen angemeldeten Geräten; wer ihn hat, kann den Kalender lesen.</p>
 
         <div class="set-group-header">Datensicherung</div>
         <div class="set-group" id="sy-versions"><button type="button" class="set-row set-action" id="sy-load-versions"><span class="set-row-text set-row-title">Frühere Stände anzeigen</span></button></div>
