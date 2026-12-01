@@ -4810,11 +4810,16 @@ button.cp-act { border: none; font: inherit; font-size: 13px; font-weight: 600; 
 /* Fahrzeuge umbenennen */
 .btn-code-ren { flex: none; width: 32px; height: 32px; border: none; border-radius: 50%; background: var(--fill); color: var(--text2); font-size: 15px; cursor: pointer; }
 .veh-ren-input { width: 100%; min-width: 0; box-sizing: border-box; }
-.veh-sug { margin: 8px 0 4px; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--accent) 10%, var(--fill)); display: flex; flex-direction: column; gap: 4px; }
-.veh-sug-hd { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; font-size: 14px; }
-.veh-sug-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
-.veh-sug-row .btn-ghost { padding: 4px 8px; font-size: 13px; }
-.veh-sug small { color: var(--text2); }
+.veh-sug-link { align-self: flex-start; margin: 4px 0 2px; padding: 4px 2px; border: none; background: none; color: var(--accent); font: inherit; font-size: 13px; cursor: pointer; }
+.setpage-host .veh-sug-link { margin-left: 16px; }
+.vs-box { max-width: 520px; }
+.vs-box .lp-body > * { flex: none; }
+.vs-list { display: flex; flex-direction: column; padding: 4px 0; }
+.vs-row { flex-direction: row !important; align-items: center; gap: 10px; padding: 9px 14px; margin: 0; }
+.vs-row + .vs-row { border-top: 1px solid var(--border); }
+.vs-row input { width: 20px; height: 20px; flex: none; accent-color: var(--accent); }
+/* Sprungleiste: am Computer nicht mitlaufen (beide Spalten sind ohnehin sichtbar) */
+@media (min-width: 701px) { .setpage-jump { position: static; } }
 #vehicle-assign-list .code-item-text { min-width: 84px; flex: 1 0 84px; }
 #vehicle-assign-list .code-item-icon { width: 56px; }
 #vehicle-assign-list .code-item-select { max-width: 120px; min-width: 0; }

@@ -5328,7 +5328,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 186;
+const APP_VERSION = 187;
 const APP_VERSION_DATE = '01.12.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',
@@ -6476,8 +6476,7 @@ function renderVehiclesPopupContent() {
       <input type="text" id="new-vehicle-name" class="settings-code-input" placeholder="Neues Fahrzeug, z. B. RTW 1/23" autocomplete="off">
       <button id="btn-add-vehicle" class="btn-secondary settings-add-btn" aria-label="Fahrzeug hinzufügen">+</button>
     </div>
-    ${(() => { const sug = vehicleRenameSuggestions(); return sug.length ? `<div class="veh-sug"><div class="veh-sug-hd"><b>Wie im Tagesdienstplan benennen?</b><button type="button" class="btn-secondary" id="veh-sug-all">Alle ${sug.length} umbenennen</button></div>
-      ${sug.slice(0, 12).map(([o, nw]) => `<div class="veh-sug-row"><span>${escHtml(o)} → <b>${escHtml(nw)}</b></span><button type="button" class="btn-ghost" data-veh-sug="${escHtml(o)}" data-veh-to="${escHtml(nw)}">Umbenennen</button></div>`).join('')}${sug.length > 12 ? `<small>… und ${sug.length - 12} weitere</small>` : ''}</div>` : ''; })()}
+    ${(() => { const n = vehicleRenameSuggestions().length; return n ? `<button type="button" class="veh-sug-link" id="veh-sug-open">Namen wie im Tagesdienstplan · ${n} Vorschl${n === 1 ? 'ag' : 'äge'} ›</button>` : ''; })()}
     <input type="search" id="vehicle-filter" class="settings-filter-input" placeholder="Fahrzeuge filtern…" value="${escHtml(_vehicleFilter)}" style="margin-top:6px">
     <div class="settings-code-list" id="vehicle-assign-list" style="margin-top:4px"></div>`;
   refreshVehicleCatList();
@@ -6496,15 +6495,8 @@ function renderVehiclesPopupContent() {
     input.value = ''; _vehicleFilter = ''; renderVehiclesPopupContent();
   };
   popup.querySelector('#btn-add-vehicle').addEventListener('click', addVehicle);
-  popup.querySelectorAll('[data-veh-sug]').forEach((b) => b.addEventListener('click', () => { const n = renameVehicle(b.dataset.vehSug, b.dataset.vehTo); afterVehicleRename(); toast(`Umbenannt in ${b.dataset.vehTo}${n ? ` · ${n} Dienst${n === 1 ? '' : 'e'}` : ''}.`, 'success', 1800); }));
-  const sa = popup.querySelector('#veh-sug-all');
-  if (sa) sa.onclick = () => {
-    const sug = vehicleRenameSuggestions();
-    if (!confirm(`${sug.length} Fahrzeuge so benennen wie im Tagesdienstplan?\n\n${sug.slice(0, 8).map(([o, nw]) => `${o} → ${nw}`).join('\n')}${sug.length > 8 ? '\n…' : ''}`)) return;
-    let n = 0; sug.forEach(([o, nw]) => { n += renameVehicle(o, nw); });
-    lsSet(PORTAL_VEHFMT_KEY, 'full'); // künftige Übernahmen aus dem Portal ebenfalls mit Typ
-    afterVehicleRename(); toast(`${sug.length} Fahrzeuge umbenannt · ${n} Dienste angepasst.`, 'success', 2600);
-  };
+  const so = popup.querySelector('#veh-sug-open'); if (so) so.onclick = openVehicleRenameSuggestions;
+
   popup.querySelector('#new-vehicle-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addVehicle(); } });
 }
 
@@ -6557,6 +6549,34 @@ function vehicleRenameSuggestions() {
   rows.forEach((r) => { if (r && r.nr && r.u) { const k = String(r.nr).trim().toLowerCase(); if (!full.has(k)) full.set(k, `${String(r.u).trim()} ${String(r.nr).trim()}`); } });
   const names = [...new Set([...allVehicleNames(), ...allIncidentsFlat().flatMap((i) => i.extraVehicles || [])])];
   return names.filter((v) => full.has(v.trim().toLowerCase()) && !sameName(full.get(v.trim().toLowerCase()), v)).map((v) => [v, full.get(v.trim().toLowerCase())]);
+}
+/** Popup: Fahrzeuge wie im Tagesdienstplan benennen (Auswahl per Häkchen). */
+function openVehicleRenameSuggestions() {
+  const sug = vehicleRenameSuggestions();
+  if (!sug.length) return;
+  document.querySelectorAll('.vs-ov').forEach((x) => x.remove());
+  const ov = document.createElement('div');
+  ov.className = 'dialog-overlay lp-ov vs-ov';
+  ov.innerHTML = `<div class="dialog-box lp-box vs-box" style="--mc:#ff9f0a">
+    <div class="lp-head"><span class="lp-ic">🚑</span><div class="lp-head-t"><h3>Wie im Tagesdienstplan</h3><span>${sug.length} Vorschl${sug.length === 1 ? 'ag' : 'äge'}</span></div><button class="dialog-close lp-x" aria-label="Schließen">✕</button></div>
+    <div class="dialog-body lp-body">
+      <p class="cp-line">Typ und Nummer wie im Portal. Umbenannt werden alle Dienste, weitere Einsatzmittel und die Icon-Zuweisung.</p>
+      <div class="hm-card vs-list">${sug.map(([o, nw], i) => `<label class="pi-chg vs-row"><input type="checkbox" data-vs="${i}" checked><span>${escHtml(o)} → <b>${escHtml(nw)}</b></span></label>`).join('')}</div>
+      <div class="ms-actions"><button type="button" class="btn-secondary" id="vs-cancel">Abbrechen</button><button type="button" class="btn-primary" id="vs-go">Umbenennen</button></div>
+    </div></div>`;
+  const close = () => { ov.classList.add('closing'); setTimeout(() => ov.remove(), 200); };
+  ov.querySelector('.dialog-close').onclick = close; ov.querySelector('#vs-cancel').onclick = close;
+  ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
+  const upd = () => { const k = ov.querySelectorAll('[data-vs]:checked').length; const g = ov.querySelector('#vs-go'); g.disabled = !k; g.textContent = k ? `${k} umbenennen` : 'Umbenennen'; };
+  ov.querySelectorAll('[data-vs]').forEach((c) => c.addEventListener('change', upd)); upd();
+  ov.querySelector('#vs-go').onclick = () => {
+    const pick = [...ov.querySelectorAll('[data-vs]:checked')].map((c) => sug[+c.dataset.vs]);
+    let n = 0; pick.forEach(([o, nw]) => { n += renameVehicle(o, nw); });
+    if (pick.length === sug.length) lsSet(PORTAL_VEHFMT_KEY, 'full'); // künftige Übernahmen aus dem Portal ebenfalls mit Typ
+    close(); afterVehicleRename();
+    toast(`${pick.length} Fahrzeug${pick.length === 1 ? '' : 'e'} umbenannt${n ? ` · ${n} Dienst${n === 1 ? '' : 'e'} angepasst` : ''}.`, 'success', 2400);
+  };
+  document.body.appendChild(ov);
 }
 function afterVehicleRename() {
   saveState(); renderVehiclesPopupContent(); renderServiceList(); if (selectedServiceId) renderServiceDetail();
