@@ -5328,8 +5328,8 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 184;
-const APP_VERSION_DATE = '30.11.2026';
+const APP_VERSION = 185;
+const APP_VERSION_DATE = '01.12.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',
   darstellung: 'Darstellung',
@@ -10079,6 +10079,7 @@ function renderDpShifts(shifts, container) {
         <div class="dp-shift-summary">${escHtml(s.summary || '—')}</div>
         ${s.location ? `<div class="dp-shift-meta">📍 ${escHtml(s.location)}</div>` : ''}
         ${dpCrewHtml(s)}
+        ${portalPlanChipHtml(portalPlanFor(new Date(s.start), s.location), new Date(s.start), new Date(s.end))}
         ${partOf ? `<div class="dp-shift-meta dp-part-hint">🔗 ${escHtml(partOf)}</div>` : ''}
         ${savedChange ? `<div class="dp-shift-meta dp-pc-hint">⚠︎ Tagebuch weicht ab: ${escHtml(savedChange.diff.map((d) => d.label).join(', '))}</div>` : ''}
         <div class="dp-shift-actions">
@@ -10737,7 +10738,7 @@ function openPortalImport(d) {
     saveState();
   }
   const sinceStr = rec.prev ? `${new Date(rec.prev.at).toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit' })} ${formatTimeHM(new Date(rec.prev.at))}` : '';
-  const changesHtml = !rec.prev ? '<p class="pi-msg">Erster Stand für diesen Tag gespeichert. Beim nächsten Einfügen siehst du hier, was sich geändert hat.</p>'
+  const changesHtml = !rec.prev ? '<p class="pi-msg">✓ Erster Stand für diesen Tag gespeichert – auch ohne Tagebuch-Eintrag. Du findest ihn im Dienstplan beim Dienst; beim nächsten Einfügen siehst du hier, was sich geändert hat.</p>'
     : !rec.changes.length ? `<p class="pi-msg">✓ Keine Änderungen seit ${escHtml(sinceStr)}.</p>`
     : `<div class="cp-sub">Änderungen seit ${escHtml(sinceStr)} · ${rec.changes.length}</div><ul class="pi-diff">${rec.changes.map((c) => `<li${c.self ? ' class="is-self"' : ''}>${escHtml(c.t)}</li>`).join('')}</ul>`;
   const dayStr = parseLocalDt(d.date + 'T12:00').toLocaleDateString('de-AT', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' });
@@ -10752,9 +10753,9 @@ function openPortalImport(d) {
       ${g.changes.length ? `<div class="pi-changes">${g.changes.map(([k, l, txt, on]) => `<label class="pi-chg"><input type="checkbox" data-chg="${gi}-${k}"${on ? ' checked' : ''}><span><b>${l}</b> ${escHtml(txt)}</span></label>`).join('')}</div>` : '<p class="cp-line">✓ Stimmt mit deinem Dienst überein.</p>'}
     </section>`;
   const newHtml = (m, ni) => `<section class="pi-group is-new">
-      <div class="cp-sub">Noch nicht im Tagebuch</div>
+      <div class="cp-sub">Noch nicht im Tagebuch · im Dienstplan gespeichert ✓</div>
       ${mineCard(m)}
-      ${m.t ? `<label class="pi-chg"><input type="checkbox" data-new="${ni}"${(m.t.b - m.t.a) > 2 * 3600e3 ? ' checked' : ''}><span><b>Als Dienst anlegen</b> ${escHtml(m.r.s)}–${escHtml(m.r.e)}</span></label>` : ''}
+      ${m.t ? `<label class="pi-chg"><input type="checkbox" data-new="${ni}"${(m.t.b - m.t.a) > 2 * 3600e3 && +m.t.a - Date.now() < 8 * 864e5 ? ' checked' : ''}><span><b>Jetzt schon im Tagebuch anlegen</b> ${escHtml(m.r.s)}–${escHtml(m.r.e)}</span></label>` : ''}
     </section>`;
   const rowHtml = (r) => `<li class="pi-row${r.self ? ' is-self' : ''}">
       <span class="pi-unit"><b>${escHtml(r.u)}</b>${r.nr ? ` <span>${escHtml(r.nr)}</span>` : ''}</span>
@@ -10777,10 +10778,10 @@ function openPortalImport(d) {
       <details class="pi-all"><summary>Tagesdienstplan anzeigen</summary><ul class="pi-list">${d.rows.map(rowHtml).join('')}</ul></details>
       <div class="ms-actions">
         <button type="button" class="btn-secondary" id="pi-cancel">${hasAction ? 'Abbrechen' : 'Schließen'}</button>
-        ${hasAction ? '<button type="button" class="btn-primary" id="pi-apply">Übernehmen</button>' : ''}
+        ${hasAction ? `<button type="button" class="btn-primary" id="pi-apply">${groups.length || fallbackSvc ? 'Übernehmen' : 'Fertig'}</button>` : ''}
       </div>
     </div></div>`;
-  const close = () => { ov.classList.add('closing'); setTimeout(() => ov.remove(), 200); };
+  const close = () => { ov.classList.add('closing'); setTimeout(() => ov.remove(), 200); refreshAfterPlanChange(); };
   ov.querySelector('.dialog-close').onclick = close;
   ov.querySelector('#pi-cancel').onclick = close;
   ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
@@ -10810,12 +10811,70 @@ function openPortalImport(d) {
     });
     if (fallbackSvc && kept) fallbackSvc.tdp = snapshot();
     saveState(); close();
-    toast(created ? `Übernommen · ${created} ${created === 1 ? 'Dienst' : 'Dienste'} angelegt.` : 'Aus dem Portal übernommen.', 'success');
+    toast(created ? `Übernommen · ${created} ${created === 1 ? 'Dienst' : 'Dienste'} angelegt.` : groups.length || fallbackSvc ? 'Aus dem Portal übernommen.' : 'Im Dienstplan gespeichert.', 'success');
     refreshAfterPlanChange();
     if (created === 1 && !groups.length) { selectedServiceId = lastNew.id; setTimeout(() => { switchTab('dienste'); openServiceDetail(lastNew.id); }, 220); }
   };
   document.body.appendChild(ov);
 }
+/** Gespeicherter Tagesdienstplan zu einem Dienst im Dienstplan (Tag + Dienststelle bzw. eigene Zeile) – neuester Stand. */
+function portalPlanFor(startDate, location) {
+  if (!startDate || isNaN(startDate)) return null;
+  const day = localDateStr(startDate);
+  const cands = Object.entries(state.portalPlans || {}).filter(([, p]) => p.date === day);
+  const pick = cands.filter(([, p]) => location && stationKey(p.station) === stationKey(location));
+  const list = pick.length ? pick : cands.filter(([, p]) => p.rows.some((r) => r.self));
+  if (!list.length) return null;
+  const [key, plan] = list.sort((a, b) => b[1].at - a[1].at)[0];
+  return { key, plan };
+}
+/** Kleine Zeile auf der Dienstplan-Karte: „📋 Tagesdienstplan · Stand …“ (öffnet die Ansicht). */
+function portalPlanChipHtml(hit, a = null, b = null) {
+  if (!hit) return '';
+  const { key, plan } = hit, at = new Date(plan.at);
+  const mine = plan.rows.filter((r) => r.self);
+  // nur die eigenen Zeilen, die mit diesem Dienst überlappen (Tag-/Nachtdienst getrennt)
+  const ov = a && b ? mine.filter((r) => { const t = tdpRowTimes(plan.date, r); return t && Math.min(+b, +t.b) - Math.max(+a, +t.a) > 0; }) : [];
+  const me = ov.length ? ov : mine;
+  const nCh = (plan.log || []).reduce((n, e) => n + e.changes.length, 0);
+  return `<button type="button" class="dp-tdp-chip" data-ppv="${escHtml(key)}">📋 <span><b>Tagesdienstplan</b> · Stand ${escHtml(at.toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit' }))} ${escHtml(formatTimeHM(at))}${me.length ? ` · du: ${escHtml(me.map((r) => `${tdpLabel(r)} ${r.s}–${r.e}`).join(', '))}` : ''}</span>${nCh ? `<em class="pi-badge">${nCh} Änderung${nCh === 1 ? '' : 'en'}</em>` : ''}<i aria-hidden="true">›</i></button>`;
+}
+/** Ansicht eines gespeicherten Tagesdienstplans (ohne Tagebuch-Dienst): alle Fahrzeuge, Verlauf, neu übernehmen, löschen. */
+function openPortalPlanView(key) {
+  const v = (state.portalPlans || {})[key];
+  if (!v) { toast('Tagesdienstplan nicht mehr gespeichert.', 'error'); return; }
+  document.querySelectorAll('.ppv-ov').forEach((x) => x.remove());
+  const d = parseLocalDt(v.date + 'T12:00'), at = new Date(v.at);
+  const log = Array.isArray(v.log) ? v.log : [];
+  const url = dienstplanUrl({ location: v.station || '', startAt: v.date + 'T12:00' });
+  const svc = state.services.find((s) => !s.isSeg && (s.startAt || '').slice(0, 10) === v.date && (!s.location || stationKey(s.location) === stationKey(v.station)));
+  const ov = document.createElement('div');
+  ov.className = 'dialog-overlay lp-ov pi-ov ppv-ov';
+  ov.innerHTML = `<div class="dialog-box lp-box pi-box" style="--mc:#ff3b30">
+    <div class="lp-head"><span class="lp-ic">📋</span><div class="lp-head-t"><h3>${escHtml(v.station || 'Tagesdienstplan')}</h3><span>${escHtml(d ? d.toLocaleDateString('de-AT', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' }) : v.date)} · Stand ${escHtml(at.toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit' }))} ${escHtml(formatTimeHM(at))}</span></div><button class="dialog-close lp-x" aria-label="Schließen">✕</button></div>
+    <div class="dialog-body lp-body">
+      ${v.rows.some((r) => r.self) ? '' : '<p class="pi-msg">Du bist in diesem Stand nicht eingeteilt.</p>'}
+      <ul class="pi-list">${v.rows.map((r) => `<li class="pi-row${r.self ? ' is-self' : ''}">
+        <span class="pi-unit"><b>${escHtml(r.u)}</b>${r.nr ? ` <span>${escHtml(r.nr)}</span>` : ''}</span>
+        <span class="pi-time">${escHtml(r.s)}–${escHtml(r.e)}</span>
+        <span class="pi-crew">${(r.crew || []).map((n) => `<span${sameName(n, r.self) ? ' class="is-me"' : ''}>${escHtml(n)}</span>`).join(', ')}${(r.open || []).length ? `${(r.crew || []).length ? ', ' : ''}<i>${r.open.map(escHtml).join(', ')}</i>` : ''}</span>
+        ${r.note || (r.loc || []).length ? `<small>${escHtml([(r.loc || []).join(' · '), r.note].filter(Boolean).join(' · '))}</small>` : ''}</li>`).join('')}</ul>
+      ${log.length ? `<div class="cp-sub">Änderungen · ${log.reduce((n, e) => n + e.changes.length, 0)}</div><ul class="pi-diff">${log.slice().reverse().map((e) => e.changes.map((c) => `<li${c.self ? ' class="is-self"' : ''}><small>${escHtml(new Date(e.at).toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit' }))} ${escHtml(formatTimeHM(new Date(e.at)))}</small> ${escHtml(c.t)}</li>`).join('')).join('')}</ul>` : ''}
+      <p class="cp-line">${svc ? 'Dieser Tag ist auch im Tagebuch – dort erscheint der Stand beim Dienst.' : 'Noch kein Dienst im Tagebuch. Wenn du den Dienst später übernimmst, ist dieser Stand samt Änderungen automatisch dabei.'}</p>
+      <div class="ms-actions">
+        <button type="button" class="btn-ghost pi-del" id="ppv-del">Löschen</button>
+        ${svc ? '<button type="button" class="btn-secondary" id="ppv-svc">Dienst öffnen</button>' : ''}
+        ${url ? `<a ${portalOpenAttrs(url + '#etb')} class="btn-primary" data-portal-open="1">Neu übernehmen</a>` : ''}
+      </div>
+    </div></div>`;
+  const close = () => { ov.classList.add('closing'); setTimeout(() => ov.remove(), 200); };
+  ov.querySelector('.dialog-close').onclick = close;
+  ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
+  ov.querySelector('#ppv-del').onclick = () => { if (!confirm('Diesen gespeicherten Tagesdienstplan samt Verlauf löschen?')) return; deletePortalData(key); close(); toast('Gelöscht.', 'success', 1500); refreshAfterPlanChange(); };
+  const sb = ov.querySelector('#ppv-svc'); if (sb) sb.onclick = () => { close(); setTimeout(() => { selectedServiceId = svc.id; switchTab('dienste'); openServiceDetail(svc.id); }, 220); };
+  document.body.appendChild(ov);
+}
+document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('[data-ppv]'); if (b) { e.preventDefault(); openPortalPlanView(b.dataset.ppv); } });
 /** Gespeicherter Tagesdienstplan in den Dienst-Details (zugeklappt). */
 function svcTdpHtml(svc) {
   // neuester eingefügter Stand des Tages (falls vorhanden), sonst der beim Dienst gespeicherte
@@ -10917,6 +10976,7 @@ function renderTdpPopup() {
   }
   const sel = depts.find((d) => d.name === selName).deptId;
   const duty = tdpDutyDays();
+  const savedDays = new Set(Object.values(state.portalPlans || {}).filter((p) => stationKey(p.station) === stationKey(selName)).map((p) => p.date));
   const m = tdpMonth, y = m.getFullYear(), mo = m.getMonth();
   const first = (new Date(y, mo, 1).getDay() + 6) % 7; // Montag zuerst
   const nDays = new Date(y, mo + 1, 0).getDate();
@@ -10926,7 +10986,8 @@ function renderTdpPopup() {
   for (let d = 1; d <= nDays; d++) {
     const ds = `${y}-${String(mo + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
     const set = duty.get(ds);
-    const cls = ['tdp-day', set ? 'is-duty' : '', set && set.has(sel) ? 'is-here' : '', ds === today ? 'is-today' : ''].filter(Boolean).join(' ');
+    const saved = savedDays.has(ds);
+    const cls = ['tdp-day', set ? 'is-duty' : '', set && set.has(sel) ? 'is-here' : '', ds === today ? 'is-today' : '', saved ? 'has-tdp' : ''].filter(Boolean).join(' ');
     cells += `<a class="${cls}" ${dpLinkAttrs(tdpUrl(sel, ds))} aria-label="Tagesdienstplan ${d}.${mo + 1}.${y}${set ? ' (Dienst)' : ''}">${d}</a>`;
   }
   // immer 6 Wochen zeigen, damit das Fenster beim Blättern gleich hoch bleibt
@@ -10944,7 +11005,8 @@ function renderTdpPopup() {
       </div>
       <div class="tdp-grid">${['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map((w) => `<span class="tdp-wd">${w}</span>`).join('')}${cells}</div>
     </div>
-    <p class="tdp-legend"><span class="tdp-dot"></span> eigener Dienst · Tag antippen öffnet den Tagesdienstplan</p>
+    <p class="tdp-legend"><span class="tdp-dot"></span> eigener Dienst · <span class="tdp-saved-mark"></span> Stand gespeichert · Tag antippen öffnet den Tagesdienstplan</p>
+    ${(() => { const mk = `${y}-${String(mo + 1).padStart(2, '0')}`; const sv = Object.entries(state.portalPlans || {}).filter(([, p]) => (p.date || '').startsWith(mk) && stationKey(p.station) === stationKey(selName)).sort((a, b) => a[1].date.localeCompare(b[1].date)); return sv.length ? `<div class="tdp-saved"><div class="cp-sub">Gespeicherte Stände · ${sv.length}</div>${sv.map(([k, p]) => `<button type="button" class="sf-chip" data-ppv="${escHtml(k)}">${escHtml(parseLocalDt(p.date + 'T12:00').toLocaleDateString('de-AT', { weekday: 'short', day: 'numeric', month: 'numeric' }))}${p.rows.some((r) => r.self) ? ' · du' : ''}</button>`).join('')}</div>` : ''; })()}
     <button type="button" class="btn-ghost tdp-today" id="tdp-today">Heute</button>`;
   box.querySelector('#tdp-dept').onchange = (e) => { lsSet('etb_tdp_dept', e.target.value); renderTdpPopup(); };
   box.querySelectorAll('[data-tdp-m]').forEach((b) => b.addEventListener('click', () => { tdpMonth = new Date(y, mo + +b.dataset.tdpM, 1); renderTdpPopup(); }));

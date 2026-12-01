@@ -4793,3 +4793,16 @@ button.cp-act { border: none; font: inherit; font-size: 13px; font-weight: 600; 
   .td-ov .td-f-c input[type=text]:not(.cg-id), .td-ov .td-f-c select { max-width: 420px; }
   .td-ov .td-acts > button { flex: 0 0 auto; }
 }
+
+/* Gespeicherter Tagesdienstplan im Dienstplan-Tab */
+.dp-tdp-chip { display: flex; align-items: center; gap: 8px; width: 100%; margin: 14px 0 2px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--fill); color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.dp-tdp-chip > span { flex: 1; min-width: 0; color: var(--text2); }
+.dp-tdp-chip > span b { color: var(--text); font-weight: 600; }
+.dp-tdp-chip > i { font-style: normal; color: var(--text3); font-size: 16px; }
+.tdp-day.has-tdp { position: relative; }
+.tdp-day.has-tdp::after { content: ''; position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 2px; background: #ff9f0a; }
+.tdp-saved-mark { display: inline-block; width: 8px; height: 8px; border-radius: 2px; background: #ff9f0a; }
+.tdp-saved { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.tdp-saved .cp-sub { width: 100%; }
+.ppv-ov .ms-actions { flex-wrap: wrap; }
+.ppv-ov .ms-actions a.btn-primary { text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
