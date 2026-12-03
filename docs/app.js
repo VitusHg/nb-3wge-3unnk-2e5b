@@ -3727,10 +3727,10 @@ function renderStats() {
           <div class="hm-legend-item"><span class="heatmap-cell hm-4"></span>7–8 Einsätze</div>
           <div class="hm-legend-item"><span class="heatmap-cell hm-5"></span>9 Einsätze</div>
           <div class="hm-legend-item"><span class="heatmap-cell hm-6"></span>10+ Einsätze</div>
-          <div class="hm-legend-sep"></div>
-          <div class="hm-legend-item"><span class="heatmap-cell hm-empty is-tag"></span>Rahmen orange: Tagdienst</div>
-          <div class="hm-legend-item"><span class="heatmap-cell hm-empty is-nacht"></span>Rahmen violett: Nachtdienst</div>
-          <div class="hm-legend-item"><span class="heatmap-cell hm-empty is-both"></span>beide Rahmen: Tag + Nacht</div>
+          <div class="hm-legend-sep hm-legend-dn"></div>
+          <div class="hm-legend-item hm-legend-dn"><span class="heatmap-cell hm-empty is-tag"></span>Rahmen orange: Tagdienst</div>
+          <div class="hm-legend-item hm-legend-dn"><span class="heatmap-cell hm-empty is-nacht"></span>Rahmen violett: Nachtdienst</div>
+          <div class="hm-legend-item hm-legend-dn"><span class="heatmap-cell hm-empty is-both"></span>beide Rahmen: Tag + Nacht</div>
         </div>
       </div>
     </div>`;
@@ -3923,10 +3923,10 @@ function renderStats() {
           <div class="hm-legend-item"><span class="heatmap-cell hm-4"></span>7–8 Einsätze</div>
           <div class="hm-legend-item"><span class="heatmap-cell hm-5"></span>9 Einsätze</div>
           <div class="hm-legend-item"><span class="heatmap-cell hm-6"></span>10+ Einsätze</div>
-          <div class="hm-legend-sep"></div>
-          <div class="hm-legend-item"><span class="heatmap-cell hm-empty is-tag"></span>Rahmen orange: Tagdienst</div>
-          <div class="hm-legend-item"><span class="heatmap-cell hm-empty is-nacht"></span>Rahmen violett: Nachtdienst</div>
-          <div class="hm-legend-item"><span class="heatmap-cell hm-empty is-both"></span>beide Rahmen: Tag + Nacht</div>
+          <div class="hm-legend-sep hm-legend-dn"></div>
+          <div class="hm-legend-item hm-legend-dn"><span class="heatmap-cell hm-empty is-tag"></span>Rahmen orange: Tagdienst</div>
+          <div class="hm-legend-item hm-legend-dn"><span class="heatmap-cell hm-empty is-nacht"></span>Rahmen violett: Nachtdienst</div>
+          <div class="hm-legend-item hm-legend-dn"><span class="heatmap-cell hm-empty is-both"></span>beide Rahmen: Tag + Nacht</div>
         </div>
       </div>
     </div>`;
@@ -4195,10 +4195,12 @@ function openStatsFilterPopup() {
 }
 
 // ── Heatmap ────────────────────────────────────────────────────────────────
-// Heatmap: Quartal (große Kalenderblätter, Standard) oder ganzes Jahr
+// Heatmap: „Verlauf“ (wischbares Raster über den ganzen Tagebuch-Zeitraum, ca. 2–3 Monate sichtbar) oder ganzes Jahr
 const HM_VIEW_KEY = 'etb_hm_view';
-let heatmapQuarter = Math.floor(new Date().getMonth() / 3); // 0–3
-const hmView = () => (lsGet(HM_VIEW_KEY) === 'jahr' ? 'jahr' : 'quartal');
+const HM_DN_KEY = 'etb_hm_dn';
+const hmView = () => (lsGet(HM_VIEW_KEY) === 'jahr' ? 'jahr' : 'verlauf');
+const hmDnOn = () => lsGet(HM_DN_KEY) !== '0';
+let hmScrollKey = null; // erste sichtbare Woche (Montag, YYYY-MM-DD) – bleibt beim Neuzeichnen erhalten
 /** Tage eines Jahres: Einsätze, Stunden, Tag-/Nachtdienst. */
 function heatmapDayMap(year) {
   const dayMap = {};
@@ -4214,50 +4216,113 @@ function heatmapDayMap(year) {
 }
 const hmLevel = (c) => (c === 0 ? 'hm-empty' : c <= 2 ? 'hm-1' : c <= 4 ? 'hm-2' : c <= 6 ? 'hm-3' : c <= 8 ? 'hm-4' : c <= 9 ? 'hm-5' : 'hm-6');
 const hmDn = (inf) => (inf && inf.tag && inf.nacht ? 'is-both' : inf && inf.tag ? 'is-tag' : inf && inf.nacht ? 'is-nacht' : '');
-function heatmapViewSeg() {
-  const v = hmView();
-  return `<div class="pm-seg hm-view-seg"><button type="button" data-hmv="quartal"${v === 'quartal' ? ' class="is-on"' : ''}>Quartal</button><button type="button" data-hmv="jahr"${v === 'jahr' ? ' class="is-on"' : ''}>Jahr</button></div>`;
+function heatmapTools() {
+  const v = hmView(), dn = hmDnOn();
+  return `<span class="hm-tools"><span class="pm-seg hm-view-seg"><button type="button" data-hmv="verlauf"${v === 'verlauf' ? ' class="is-on"' : ''}>Verlauf</button><button type="button" data-hmv="jahr"${v === 'jahr' ? ' class="is-on"' : ''}>Jahr</button></span>`
+    + `<button type="button" class="hm-chip hm-dn-tg${dn ? ' is-on' : ''}" aria-pressed="${dn}" title="Tag/Nacht-Rahmen ein- oder ausblenden"><i class="hm-chip-dot"></i>Tag/Nacht</button>`
+    + `<button type="button" class="hm-chip hm-leg-btn" aria-label="Legende anzeigen">ⓘ Legende</button></span>`;
 }
-function wireHeatmapViewSeg(nav) {
+function applyHmDn() {
+  const on = hmDnOn();
+  const body = document.getElementById('heatmap-body');
+  if (body) body.classList.toggle('no-dn', !on);
+  document.querySelectorAll('.hm-dn-tg').forEach((b) => { b.classList.toggle('is-on', on); b.setAttribute('aria-pressed', String(on)); });
+  document.querySelectorAll('.hml-ov .heatmap-legend').forEach((l) => l.classList.toggle('no-dn', !on));
+}
+function toggleHmDn() { lsSet(HM_DN_KEY, hmDnOn() ? '0' : null); applyHmDn(); }
+function wireHeatmapTools(nav) {
   nav.querySelectorAll('[data-hmv]').forEach((b) => b.addEventListener('click', () => { lsSet(HM_VIEW_KEY, b.dataset.hmv === 'jahr' ? 'jahr' : null); renderHeatmap(heatmapYear); }));
+  nav.querySelectorAll('.hm-dn-tg').forEach((b) => b.addEventListener('click', toggleHmDn));
+  nav.querySelectorAll('.hm-leg-btn').forEach((b) => b.addEventListener('click', openHeatmapLegend));
+}
+/** Legende als kleines Popup (am Handy ist sie neben der Heatmap ausgeblendet). */
+function openHeatmapLegend() {
+  document.querySelectorAll('.hml-ov').forEach((x) => x.remove());
+  const leg = document.querySelector('#heatmap-body .heatmap-legend');
+  const ov = document.createElement('div');
+  ov.className = 'dialog-overlay lp-ov hml-ov';
+  ov.innerHTML = `<div class="dialog-box lp-box hml-box">
+    <div class="lp-head"><span class="lp-ic">🎨</span><div class="lp-head-t"><h3>Legende</h3><span>Aktivität</span></div><button class="dialog-close lp-x" aria-label="Schließen">✕</button></div>
+    <div class="dialog-body lp-body">
+      <div class="heatmap-legend${hmDnOn() ? '' : ' no-dn'}">${leg ? leg.innerHTML : ''}</div>
+      <div class="hml-sw"><label for="hml-dn">Tag/Nacht-Rahmen anzeigen</label><input type="checkbox" class="set-switch" id="hml-dn"${hmDnOn() ? ' checked' : ''}></div>
+      <p class="cp-line">Im Verlauf kannst du über das Feld wischen, um alle Monate des Tagebuchs durchzugehen.</p>
+    </div></div>`;
+  const close = () => { ov.classList.add('closing'); setTimeout(() => ov.remove(), 200); };
+  ov.querySelector('.dialog-close').onclick = close;
+  ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
+  ov.querySelector('#hml-dn').onchange = (e) => { lsSet(HM_DN_KEY, e.target.checked ? null : '0'); applyHmDn(); };
+  document.body.appendChild(ov);
 }
 function renderHeatmap(year) {
   heatmapYear = year;
   const body = document.getElementById('heatmap-body');
-  if (body) body.classList.toggle('is-q', hmView() === 'quartal');
-  if (hmView() === 'quartal') { renderHeatmapQuarter(); return; }
-  renderHeatmapYear(year);
   const nav = document.getElementById('heatmap-year-nav');
-  if (nav) { nav.insertAdjacentHTML('afterbegin', heatmapViewSeg()); wireHeatmapViewSeg(nav); }
+  if (!body || !nav) return;
+  body.classList.toggle('is-q', hmView() === 'verlauf');
+  if (hmView() === 'verlauf') renderHeatmapScroll(); else renderHeatmapYear(year);
+  nav.insertAdjacentHTML('afterbegin', heatmapTools());
+  wireHeatmapTools(nav);
+  applyHmDn();
 }
-/** Quartal: gleiches Raster wie das Jahr, nur 13–14 Wochen mit großen Feldern. */
-function renderHeatmapQuarter() {
+/** Zeitraum des Tagebuchs: erster bis letzter Dienst (mind. bis heute, mind. 3 Monate). */
+function hmSpan() {
+  const ts = state.services.map((s) => parseLocalDt(s.startAt)).filter(Boolean).map((d) => d.getTime());
+  const now = Date.now();
+  const a = new Date(ts.length ? Math.min(...ts) : now), b = new Date(Math.max(now, ...ts));
+  const end = new Date(b.getFullYear(), b.getMonth() + 1, 0);
+  const start = new Date(a.getFullYear(), a.getMonth(), 1);
+  const min3 = new Date(end.getFullYear(), end.getMonth() - 2, 1);
+  return { start: start < min3 ? start : min3, end };
+}
+function renderHeatmapScroll() {
   const nav = document.getElementById('heatmap-year-nav');
   const container = document.getElementById('heatmap-container');
   if (!nav || !container) return;
-  const y = heatmapYear, q = heatmapQuarter;
-  nav.innerHTML = `${heatmapViewSeg()}<span class="hq-nav"><button type="button" class="tdp-nav" data-hq="-1" aria-label="Voriges Quartal">‹</button><b>Q${q + 1} ${y}</b><button type="button" class="tdp-nav" data-hq="1" aria-label="Nächstes Quartal">›</button></span>`;
-  wireHeatmapViewSeg(nav);
-  nav.querySelectorAll('[data-hq]').forEach((b) => b.addEventListener('click', () => {
-    let nq = heatmapQuarter + +b.dataset.hq, ny = heatmapYear;
-    if (nq < 0) { nq = 3; ny--; } else if (nq > 3) { nq = 0; ny++; }
-    heatmapQuarter = nq; renderHeatmap(ny);
+  nav.innerHTML = `<span class="hq-nav"><button type="button" class="tdp-nav" data-hs="-1" aria-label="Zurück">‹</button><b id="hm-range"></b><button type="button" class="tdp-nav" data-hs="1" aria-label="Weiter">›</button></span>`;
+  renderHeatmapYear(null, hmSpan());
+  nav.querySelectorAll('[data-hs]').forEach((b) => b.addEventListener('click', () => {
+    const wd = container.querySelector('.heatmap-weekdays');
+    container.scrollBy({ left: +b.dataset.hs * Math.max(80, container.clientWidth - (wd ? wd.offsetWidth : 0)) * 0.95, behavior: 'smooth' });
   }));
-  renderHeatmapYear(y, { m0: q * 3, m1: q * 3 + 2 });
 }
-/** Feldgröße fürs Quartal an die verfügbare Breite anpassen (20–46 px). */
-function sizeHeatmapQuarter(container, weeks) {
-  const w = container.clientWidth || container.parentElement.clientWidth || 360;
-  const c = Math.max(32, Math.min(46, Math.floor((w - 34) / weeks) - 4));
+/** Feldgröße so, dass am Handy ca. 2, sonst ca. 3 Monate in die Breite passen; Scrollposition setzen. */
+function sizeHeatmapScroll(container) {
+  const w = container.clientWidth || (container.parentElement && container.parentElement.clientWidth) || 360;
+  const vis = w < 560 ? 9 : 13;
+  const c = Math.max(28, Math.min(64, Math.floor((w - 40) / vis) - 4));
   container.style.setProperty('--hc', c + 'px');
-  // passt das Quartal nicht in die Breite (Handy): zur aktuellen Woche bzw. zum Ende scrollen
-  if (container.scrollWidth > container.clientWidth + 4) {
-    const cur = container.querySelector('.heatmap-cell.is-now');
-    const col = cur && cur.closest('.heatmap-week-col');
-    container.scrollLeft = col ? Math.max(0, col.offsetLeft - container.clientWidth / 2) : container.scrollWidth;
+  const cols = [...container.querySelectorAll('.heatmap-week-col')];
+  const wd = container.querySelector('.heatmap-weekdays');
+  const off = () => (wd ? wd.offsetWidth : 0);
+  const keep = hmScrollKey && cols.find((x) => x.dataset.wk === hmScrollKey);
+  if (keep) container.scrollLeft = keep.offsetLeft - off();
+  else {
+    const now = container.querySelector('.heatmap-cell.is-now');
+    const col = now ? now.closest('.heatmap-week-col') : cols[cols.length - 1];
+    if (col) container.scrollLeft = col.offsetLeft + col.offsetWidth * 2 + 6 - container.clientWidth;
   }
+  const sp = hmSpan();
+  const MN = ['Jän', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
+  const upd = () => {
+    const l = container.scrollLeft + off(), r = container.scrollLeft + container.clientWidth;
+    const vis = cols.filter((x) => x.offsetLeft + x.offsetWidth / 2 >= l && x.offsetLeft + x.offsetWidth / 2 <= r);
+    if (!vis.length) return;
+    const d1 = parseLocalDt(vis[0].dataset.wk + 'T12:00'), d2 = parseLocalDt(vis[vis.length - 1].dataset.wk + 'T12:00');
+    d1.setDate(d1.getDate() + 3); d2.setDate(d2.getDate() + 3);
+    if (d1 < sp.start) d1.setTime(sp.start.getTime()); if (d2 > sp.end) d2.setTime(sp.end.getTime());
+    const lab = document.getElementById('hm-range');
+    if (lab) lab.textContent = d1.getFullYear() === d2.getFullYear()
+      ? (d1.getMonth() === d2.getMonth() ? `${MN[d1.getMonth()]} ${d1.getFullYear()}` : `${MN[d1.getMonth()]} – ${MN[d2.getMonth()]} ${d2.getFullYear()}`)
+      : `${MN[d1.getMonth()]} ${d1.getFullYear()} – ${MN[d2.getMonth()]} ${d2.getFullYear()}`;
+    hmScrollKey = vis[0].dataset.wk;
+    document.querySelectorAll('[data-hs]').forEach((b) => { b.disabled = +b.dataset.hs < 0 ? container.scrollLeft < 4 : container.scrollLeft + container.clientWidth > container.scrollWidth - 4; });
+  };
+  let raf = 0;
+  container.onscroll = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; upd(); }); };
+  upd();
 }
-/** Heatmap-Raster (Wochen als Spalten). range = { m0, m1 }: nur diese Monate (Quartal), dann ohne Jahresknöpfe. */
+/** Heatmap-Raster (Wochen als Spalten). range = { start, end } (Date): beliebiger Zeitraum (Verlauf), dann ohne Jahresknöpfe. */
 function renderHeatmapYear(year, range = null) {
   const nav = document.getElementById('heatmap-year-nav');
   const container = document.getElementById('heatmap-container');
@@ -4265,7 +4330,7 @@ function renderHeatmapYear(year, range = null) {
 
   // Collect all years from ALL services (unfiltered)
   const years = [...new Set(state.services.map((s) => { const d = parseLocalDt(s.startAt); return d ? d.getFullYear() : null; }).filter(Boolean))];
-  if (!years.includes(year)) years.push(year);
+  if (!range && !years.includes(year)) years.push(year);
   years.sort((a, b) => a - b);
 
   if (!range) nav.innerHTML = years.map((y) =>
@@ -4279,7 +4344,7 @@ function renderHeatmapYear(year, range = null) {
   const dayMap = {}; // "YYYY-MM-DD" -> { count, hasService, hours }
   state.services.forEach((svc) => {
     const d = parseLocalDt(svc.startAt);
-    if (!d || d.getFullYear() !== year) return;
+    if (!d || (range ? false : d.getFullYear() !== year)) return;
     const key = localDateStr(d);
     if (!dayMap[key]) dayMap[key] = { count: 0, hasService: false, hours: 0 };
     dayMap[key].count += (svc.incidents || []).length;
@@ -4294,9 +4359,9 @@ function renderHeatmapYear(year, range = null) {
   const weekMap = {}; // weekStart ISO string -> { hours, incidents }
 
   // Raster: ganzes Jahr bzw. die Monate m0–m1
-  const startDay = new Date(year, range ? range.m0 : 0, 1);
-  const endDay = new Date(year, range ? range.m1 + 1 : 12, 0);
-  const inRange = (dt) => dt >= startDay && dt <= endDay;
+  const startDay = range ? range.start : new Date(year, 0, 1);
+  const endDay = range ? range.end : new Date(year, 12, 0);
+  const inRange = (dt) => dt >= startDay && dt < new Date(endDay.getFullYear(), endDay.getMonth(), endDay.getDate() + 1);
   
   // Pad to start of week (Mon=0)
   const startDow = (startDay.getDay() + 6) % 7; // 0=Mon
@@ -4338,8 +4403,8 @@ function renderHeatmapYear(year, range = null) {
   html += '<div class="heatmap-weekdays"><div class="heatmap-wd heatmap-wd-kw">KW</div>' + WD_LABELS.map((l) => `<div class="heatmap-wd">${l}</div>`).join('') + '<div class="heatmap-week-footer-label">h</div><div class="heatmap-week-footer-label">🚑</div></div>';
 
   for (let w = 0; w < totalWeeks; w++) {
-    html += '<div class="heatmap-week-col">';
     const firstDayOfWeek = new Date(gridStart.getTime() + w * 7 * 86400000);
+    html += `<div class="heatmap-week-col" data-wk="${localDateStr(firstDayOfWeek)}">`;
 
     // KW label (use Thursday of the week for correct ISO week)
     const thursday = new Date(firstDayOfWeek.getTime() + 3 * 86400000);
@@ -4348,13 +4413,14 @@ function renderHeatmapYear(year, range = null) {
 
     // Month label
     let monthLabel = '';
+    const yTag = (dt) => (range && (dt.getMonth() === 0 || w === 0) ? ' ' + dt.getFullYear() : '');
     if (w === 0) {
-      monthLabel = MONTH_NAMES[startDay.getMonth()];
+      monthLabel = MONTH_NAMES[startDay.getMonth()] + yTag(startDay);
     } else {
       for (let d = 0; d < 7; d++) {
         const day = new Date(firstDayOfWeek.getTime() + d * 86400000);
         if (day.getDate() === 1 && inRange(day)) {
-          monthLabel = MONTH_NAMES[day.getMonth()];
+          monthLabel = MONTH_NAMES[day.getMonth()] + yTag(day);
           break;
         }
       }
@@ -4392,7 +4458,8 @@ function renderHeatmapYear(year, range = null) {
   html += '</div>';
   container.innerHTML = html;
   container.classList.toggle('is-q', !!range);
-  if (range) sizeHeatmapQuarter(container, totalWeeks);
+  if (range) sizeHeatmapScroll(container);
+  else { container.onscroll = null; container.style.removeProperty('--hc'); }
 }
 
 // ── Home helpers ───────────────────────────────────────────────────────────
@@ -5400,7 +5467,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 193;
+const APP_VERSION = 194;
 const APP_VERSION_DATE = '03.12.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',
