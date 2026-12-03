@@ -3731,6 +3731,7 @@ function renderStats() {
           <div class="hm-legend-item"><span class="heatmap-cell hm-empty is-tag"></span>Rahmen orange: Tagdienst</div>
           <div class="hm-legend-item"><span class="heatmap-cell hm-empty is-nacht"></span>Rahmen violett: Nachtdienst</div>
           <div class="hm-legend-item"><span class="heatmap-cell hm-empty is-both"></span>beide Rahmen: Tag + Nacht</div>
+          <div class="hm-legend-item hm-legend-q">Zahl im Feld = Einsätze an diesem Tag</div>
         </div>
       </div>
     </div>`;
@@ -3927,6 +3928,7 @@ function renderStats() {
           <div class="hm-legend-item"><span class="heatmap-cell hm-empty is-tag"></span>Rahmen orange: Tagdienst</div>
           <div class="hm-legend-item"><span class="heatmap-cell hm-empty is-nacht"></span>Rahmen violett: Nachtdienst</div>
           <div class="hm-legend-item"><span class="heatmap-cell hm-empty is-both"></span>beide Rahmen: Tag + Nacht</div>
+          <div class="hm-legend-item hm-legend-q">Zahl im Feld = Einsätze an diesem Tag</div>
         </div>
       </div>
     </div>`;
@@ -4195,8 +4197,74 @@ function openStatsFilterPopup() {
 }
 
 // ── Heatmap ────────────────────────────────────────────────────────────────
+// Heatmap: Quartal (große Kalenderblätter, Standard) oder ganzes Jahr
+const HM_VIEW_KEY = 'etb_hm_view';
+let heatmapQuarter = Math.floor(new Date().getMonth() / 3); // 0–3
+const hmView = () => (lsGet(HM_VIEW_KEY) === 'jahr' ? 'jahr' : 'quartal');
+/** Tage eines Jahres: Einsätze, Stunden, Tag-/Nachtdienst. */
+function heatmapDayMap(year) {
+  const dayMap = {};
+  state.services.forEach((svc) => {
+    const d = parseLocalDt(svc.startAt);
+    if (!d || d.getFullYear() !== year) return;
+    const key = localDateStr(d);
+    if (!dayMap[key]) dayMap[key] = { count: 0, hasService: false, hours: 0, n: 0 };
+    dayMap[key].count += (svc.incidents || []).length;
+    if (!svc.isSeg) { dayMap[key].hasService = true; dayMap[key].n++; dayMap[key].hours += +serviceDurationHours(svc); const sc = shiftCode(d); if (sc) dayMap[key][sc.day ? 'tag' : 'nacht'] = true; }
+  });
+  return dayMap;
+}
+const hmLevel = (c) => (c === 0 ? 'hm-empty' : c <= 2 ? 'hm-1' : c <= 4 ? 'hm-2' : c <= 6 ? 'hm-3' : c <= 8 ? 'hm-4' : c <= 10 ? 'hm-5' : 'hm-6');
+const hmDn = (inf) => (inf && inf.tag && inf.nacht ? 'is-both' : inf && inf.tag ? 'is-tag' : inf && inf.nacht ? 'is-nacht' : '');
+function heatmapViewSeg() {
+  const v = hmView();
+  return `<div class="pm-seg hm-view-seg"><button type="button" data-hmv="quartal"${v === 'quartal' ? ' class="is-on"' : ''}>Quartal</button><button type="button" data-hmv="jahr"${v === 'jahr' ? ' class="is-on"' : ''}>Jahr</button></div>`;
+}
+function wireHeatmapViewSeg(nav) {
+  nav.querySelectorAll('[data-hmv]').forEach((b) => b.addEventListener('click', () => { lsSet(HM_VIEW_KEY, b.dataset.hmv === 'jahr' ? 'jahr' : null); renderHeatmap(heatmapYear); }));
+}
 function renderHeatmap(year) {
   heatmapYear = year;
+  const body = document.getElementById('heatmap-body');
+  if (body) body.classList.toggle('is-q', hmView() === 'quartal');
+  if (hmView() === 'quartal') { renderHeatmapQuarter(); return; }
+  renderHeatmapYear(year);
+  const nav = document.getElementById('heatmap-year-nav');
+  if (nav) { nav.insertAdjacentHTML('afterbegin', heatmapViewSeg()); wireHeatmapViewSeg(nav); }
+}
+/** Quartal als drei Kalenderblätter: große Felder mit Tag, Einsatzzahl und Tag-/Nacht-Rahmen. */
+function renderHeatmapQuarter() {
+  const nav = document.getElementById('heatmap-year-nav');
+  const container = document.getElementById('heatmap-container');
+  if (!nav || !container) return;
+  const y = heatmapYear, q = heatmapQuarter;
+  nav.innerHTML = `${heatmapViewSeg()}<span class="hq-nav"><button type="button" class="tdp-nav" data-hq="-1" aria-label="Voriges Quartal">‹</button><b>Q${q + 1} ${y}</b><button type="button" class="tdp-nav" data-hq="1" aria-label="Nächstes Quartal">›</button></span>`;
+  wireHeatmapViewSeg(nav);
+  nav.querySelectorAll('[data-hq]').forEach((b) => b.addEventListener('click', () => {
+    let nq = heatmapQuarter + +b.dataset.hq, ny = heatmapYear;
+    if (nq < 0) { nq = 3; ny--; } else if (nq > 3) { nq = 0; ny++; }
+    heatmapQuarter = nq; renderHeatmap(ny);
+  }));
+  const dm = heatmapDayMap(y);
+  const today = localDateStr(new Date());
+  const months = [0, 1, 2].map((i) => {
+    const mo = q * 3 + i, first = new Date(y, mo, 1), nDays = new Date(y, mo + 1, 0).getDate(), lead = (first.getDay() + 6) % 7;
+    let cells = '', dienste = 0, h = 0, inc = 0;
+    for (let k = 0; k < lead; k++) cells += '<span class="hq-cell is-pad"></span>';
+    for (let d = 1; d <= nDays; d++) {
+      const key = `${y}-${String(mo + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`, inf = dm[key];
+      if (inf) { dienste += inf.n; h += inf.hours; inc += inf.count; }
+      const dn = hmDn(inf);
+      const lbl = new Date(y, mo, d).toLocaleDateString('de-AT', { weekday: 'short', day: '2-digit', month: '2-digit' });
+      const title = !inf ? `${lbl} – kein Dienst` : `${lbl} – ${inf.count} Einsätze${inf.hasService ? '' : ' (SEG)'}${dn ? ' · ' + (dn === 'is-both' ? 'Tag- und Nachtdienst' : dn === 'is-tag' ? 'Tagdienst' : 'Nachtdienst') : ''}`;
+      cells += `<span class="hq-cell ${inf ? hmLevel(inf.count) : 'hm-none'}${dn ? ' ' + dn : ''}${key === today ? ' is-today' : ''}" title="${escHtml(title)}"><i>${d}</i>${inf ? `<b>${inf.count}</b>` : ''}</span>`;
+    }
+    return `<div class="hq-month"><div class="hq-mhead"><b>${escHtml(first.toLocaleDateString('de-AT', { month: 'long' }))}</b><small>${dienste ? `${dienste} Dienst${dienste === 1 ? '' : 'e'} · ${Math.round(h)} h · ${inc} Einsätze` : 'keine Dienste'}</small></div>
+      <div class="hq-grid">${['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map((w) => `<span class="hq-wd">${w}</span>`).join('')}${cells}</div></div>`;
+  });
+  container.innerHTML = `<div class="hq-months">${months.join('')}</div>`;
+}
+function renderHeatmapYear(year) {
   const nav = document.getElementById('heatmap-year-nav');
   const container = document.getElementById('heatmap-container');
   if (!nav || !container) return;
@@ -5340,7 +5408,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 190;
+const APP_VERSION = 191;
 const APP_VERSION_DATE = '03.12.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',

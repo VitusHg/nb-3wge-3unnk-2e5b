@@ -4827,11 +4827,9 @@ button.cp-act { border: none; font: inherit; font-size: 13px; font-weight: 600; 
 /* Tag / Nacht: Farben (Tag orange, Nacht violett) */
 :root { --dn-tag: #ff9f0a; --dn-nacht: #7d7aff; }
 /* Heatmap: Füllung = Anzahl Einsätze (Grünskala), Rahmen = Tag/Nacht */
-.hm-1 { background: #1f4d2c; } .hm-2 { background: #24673a; } .hm-3 { background: #2c8247; }
-.hm-4 { background: #379e55; } .hm-5 { background: #46ba66; } .hm-6 { background: #63d47e; color: #0b2a14; }
-.heatmap-cell.is-tag { box-shadow: inset 0 0 0 2px var(--dn-tag); }
-.heatmap-cell.is-nacht { box-shadow: inset 0 0 0 2px var(--dn-nacht); }
-.heatmap-cell.is-both { box-shadow: inset 0 0 0 2px var(--dn-tag), inset 0 0 0 4px var(--dn-nacht); }
+.heatmap-cell.is-tag { box-shadow: inset 0 0 0 2px var(--dn-tag), inset 0 0 0 3px var(--panel); }
+.heatmap-cell.is-nacht { box-shadow: inset 0 0 0 2px var(--dn-nacht), inset 0 0 0 3px var(--panel); }
+.heatmap-cell.is-both { box-shadow: inset 0 0 0 2px var(--dn-tag), inset 0 0 0 4px var(--dn-nacht), inset 0 0 0 5px var(--panel); }
 .hm-legend-sep { height: 1px; margin: 3px 0; background: var(--border); }
 /* Tagesdienstplan-Kalender: Füllung = Tag/Nacht, kräftig = diese Dienststelle */
 .tdp-day.is-duty.is-tag { background: color-mix(in srgb, var(--dn-tag) 38%, transparent); }
@@ -4845,3 +4843,32 @@ button.cp-act { border: none; font: inherit; font-size: 13px; font-weight: 600; 
 .tdp-legend { flex-wrap: wrap; }
 .tdp-legend-sub { margin-top: 2px; font-size: 12px; color: var(--text3); }
 .tdp-lg { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; margin-right: 10px; }
+
+/* Heatmap – Quartalsansicht */
+#heatmap-header { flex-wrap: wrap; gap: 8px; }
+#heatmap-year-nav { flex-wrap: wrap; justify-content: flex-end; }
+.hm-view-seg button { padding: 3px 10px; font-size: 12px; }
+.hq-nav { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; }
+.hq-nav .tdp-nav { width: 30px; height: 30px; font-size: 18px; }
+#heatmap-body.is-q { flex-direction: column; }
+#heatmap-body.is-q .heatmap-legend { flex-direction: row; flex-wrap: wrap; gap: 6px 14px; padding-top: 4px; }
+#heatmap-body.is-q .hm-legend-sep { display: none; }
+#heatmap-body:not(.is-q) .hm-legend-q { display: none; }
+#heatmap-body.is-q #heatmap-container { overflow: visible; width: 100%; }
+.hq-months { display: grid; grid-template-columns: 1fr; gap: 18px; }
+@media (min-width: 900px) { .hq-months { grid-template-columns: repeat(3, 1fr); } }
+.hq-mhead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.hq-mhead b { font-size: 15px; text-transform: capitalize; }
+.hq-mhead small { font-size: 12px; color: var(--text2); }
+.hq-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.hq-wd { font-size: 11px; color: var(--text3); text-align: center; }
+.hq-cell { position: relative; aspect-ratio: 1; border-radius: 8px; display: flex; align-items: center; justify-content: center; color: var(--text); min-width: 0; }
+.hq-cell.is-pad { background: none; }
+.hq-cell.hm-none, .hq-cell.hm-empty { color: var(--text2); }
+.hq-cell i { position: absolute; top: 4px; left: 6px; font-style: normal; font-size: 11px; font-weight: 600; opacity: .85; }
+.hq-cell b { font-size: 17px; font-weight: 800; margin-top: 8px; }
+.hq-cell.is-tag { box-shadow: inset 0 0 0 3px var(--dn-tag), inset 0 0 0 5px var(--panel); }
+.hq-cell.is-nacht { box-shadow: inset 0 0 0 3px var(--dn-nacht), inset 0 0 0 5px var(--panel); }
+.hq-cell.is-both { box-shadow: inset 0 0 0 3px var(--dn-tag), inset 0 0 0 6px var(--dn-nacht), inset 0 0 0 8px var(--panel); }
+.hq-cell.is-today::after { content: ''; position: absolute; bottom: 4px; left: 50%; width: 5px; height: 5px; margin-left: -2.5px; border-radius: 50%; background: var(--accent); }
+.hq-cell.hm-4, .hq-cell.hm-5, .hq-cell.hm-6, .hq-cell.hm-1, .hq-cell.hm-2, .hq-cell.hm-3 { color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.45); }
