@@ -523,12 +523,12 @@ label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color:
 .hm-empty { color: var(--text3); }
 .hm-none  { background: var(--hm-none); }
 .hm-empty { background: var(--hm-empty); }
-.hm-1     { background: #4a8c5a; }
-.hm-2     { background: #3a7a48; }
-.hm-3     { background: #2e6a3a; }
-.hm-4     { background: #c8a020; }
-.hm-5     { background: #d07a10; }
-.hm-6     { background: #c83028; }
+.hm-1     { background: #3f8a52; }
+.hm-2     { background: #7fa22c; }
+.hm-3     { background: #c8a020; }
+.hm-4     { background: #dc8616; }
+.hm-5     { background: #d95a1c; }
+.hm-6     { background: #c8282a; }
 
 /* Tooltip */
 .tooltip {
@@ -4850,25 +4850,19 @@ button.cp-act { border: none; font: inherit; font-size: 13px; font-weight: 600; 
 .hm-view-seg button { padding: 3px 10px; font-size: 12px; }
 .hq-nav { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; }
 .hq-nav .tdp-nav { width: 30px; height: 30px; font-size: 18px; }
-#heatmap-body.is-q { flex-direction: column; }
-#heatmap-body.is-q .heatmap-legend { flex-direction: row; flex-wrap: wrap; gap: 6px 14px; padding-top: 4px; }
-#heatmap-body.is-q .hm-legend-sep { display: none; }
-#heatmap-body:not(.is-q) .hm-legend-q { display: none; }
-#heatmap-body.is-q #heatmap-container { overflow: visible; width: 100%; }
-.hq-months { display: grid; grid-template-columns: 1fr; gap: 18px; }
-@media (min-width: 900px) { .hq-months { grid-template-columns: repeat(3, 1fr); } }
-.hq-mhead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
-.hq-mhead b { font-size: 15px; text-transform: capitalize; }
-.hq-mhead small { font-size: 12px; color: var(--text2); }
-.hq-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
-.hq-wd { font-size: 11px; color: var(--text3); text-align: center; }
-.hq-cell { position: relative; aspect-ratio: 1; border-radius: 8px; display: flex; align-items: center; justify-content: center; color: var(--text); min-width: 0; }
-.hq-cell.is-pad { background: none; }
-.hq-cell.hm-none, .hq-cell.hm-empty { color: var(--text2); }
-.hq-cell i { position: absolute; top: 4px; left: 6px; font-style: normal; font-size: 11px; font-weight: 600; opacity: .85; }
-.hq-cell b { font-size: 17px; font-weight: 800; margin-top: 8px; }
-.hq-cell.is-tag { box-shadow: inset 0 0 0 3px var(--dn-tag), inset 0 0 0 5px var(--panel); }
-.hq-cell.is-nacht { box-shadow: inset 0 0 0 3px var(--dn-nacht), inset 0 0 0 5px var(--panel); }
-.hq-cell.is-both { box-shadow: inset 0 0 0 3px var(--dn-tag), inset 0 0 0 6px var(--dn-nacht), inset 0 0 0 8px var(--panel); }
-.hq-cell.is-today::after { content: ''; position: absolute; bottom: 4px; left: 50%; width: 5px; height: 5px; margin-left: -2.5px; border-radius: 50%; background: var(--accent); }
-.hq-cell.hm-4, .hq-cell.hm-5, .hq-cell.hm-6, .hq-cell.hm-1, .hq-cell.hm-2, .hq-cell.hm-3 { color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.45); }
+/* Quartal: gleiches Raster, größere Felder (--hc wird per JS an die Breite angepasst) */
+#heatmap-container.is-q .heatmap-cell { width: var(--hc, 32px); height: var(--hc, 32px); flex: none; border-radius: 5px; font-size: calc(var(--hc, 32px) * .3); }
+#heatmap-container.is-q .heatmap-cell.hm-none { color: var(--text3); font-weight: 500; opacity: .7; }
+#heatmap-container.is-q .heatmap-cell.is-now { outline: 2px dashed var(--text2); outline-offset: 1px; }
+#heatmap-container.is-q .heatmap-cell.is-tag { box-shadow: inset 0 0 0 3px var(--dn-tag), inset 0 0 0 4.5px var(--panel); }
+#heatmap-container.is-q .heatmap-cell.is-nacht { box-shadow: inset 0 0 0 3px var(--dn-nacht), inset 0 0 0 4.5px var(--panel); }
+#heatmap-container.is-q .heatmap-cell.is-both { box-shadow: inset 0 0 0 2.5px var(--dn-tag), inset 0 0 0 5px var(--dn-nacht), inset 0 0 0 6.5px var(--panel); }
+#heatmap-container.is-q .heatmap-wd { height: var(--hc, 30px); line-height: var(--hc, 30px); font-size: 11px; }
+#heatmap-container.is-q .heatmap-days { gap: 4px; }
+#heatmap-container.is-q .heatmap-weekdays { gap: 4px; padding-top: 36px; }
+#heatmap-container.is-q .heatmap-grid { gap: 4px; }
+#heatmap-container.is-q .heatmap-kw-label { font-size: 10px; height: 16px; line-height: 16px; }
+#heatmap-container.is-q .heatmap-month-label { font-size: 12px; font-weight: 600; height: 18px; line-height: 18px; }
+#heatmap-container.is-q .heatmap-week-footer { font-size: 10px; }
+#heatmap-container.is-q .heatmap-week-footer-label { font-size: 10px; }
+#heatmap-container.is-q { overflow-x: auto; padding: 3px 2px; }
