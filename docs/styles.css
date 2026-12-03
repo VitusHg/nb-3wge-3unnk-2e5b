@@ -4800,8 +4800,8 @@ button.cp-act { border: none; font: inherit; font-size: 13px; font-weight: 600; 
 .dp-tdp-chip > span b { color: var(--text); font-weight: 600; }
 .dp-tdp-chip > i { font-style: normal; color: var(--text3); font-size: 16px; }
 .tdp-day.has-tdp { position: relative; }
-.tdp-day.has-tdp::after { content: ''; position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 2px; background: #ff9f0a; }
-.tdp-saved-mark { display: inline-block; width: 8px; height: 8px; border-radius: 2px; background: #ff9f0a; }
+.tdp-day.has-tdp::after { content: ''; position: absolute; top: 2px; right: 2px; width: 7px; height: 7px; border-radius: 2px; background: #30d158; box-shadow: 0 0 0 1.5px var(--card, #1c1c1e); }
+.tdp-saved-mark { display: inline-block; width: 8px; height: 8px; border-radius: 2px; background: #30d158; }
 .tdp-saved { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .tdp-saved .cp-sub { width: 100%; }
 .ppv-ov .ms-actions { flex-wrap: wrap; }
@@ -4823,3 +4823,25 @@ button.cp-act { border: none; font: inherit; font-size: 13px; font-weight: 600; 
 #vehicle-assign-list .code-item-text { min-width: 84px; flex: 1 0 84px; }
 #vehicle-assign-list .code-item-icon { width: 56px; }
 #vehicle-assign-list .code-item-select { max-width: 120px; min-width: 0; }
+
+/* Tag / Nacht: Farben (Tag orange, Nacht violett) */
+:root { --dn-tag: #ff9f0a; --dn-nacht: #7d7aff; }
+/* Heatmap: Füllung = Anzahl Einsätze (Grünskala), Rahmen = Tag/Nacht */
+.hm-1 { background: #1f4d2c; } .hm-2 { background: #24673a; } .hm-3 { background: #2c8247; }
+.hm-4 { background: #379e55; } .hm-5 { background: #46ba66; } .hm-6 { background: #63d47e; color: #0b2a14; }
+.heatmap-cell.is-tag { box-shadow: inset 0 0 0 2px var(--dn-tag); }
+.heatmap-cell.is-nacht { box-shadow: inset 0 0 0 2px var(--dn-nacht); }
+.heatmap-cell.is-both { box-shadow: inset 0 0 0 2px var(--dn-tag), inset 0 0 0 4px var(--dn-nacht); }
+.hm-legend-sep { height: 1px; margin: 3px 0; background: var(--border); }
+/* Tagesdienstplan-Kalender: Füllung = Tag/Nacht, kräftig = diese Dienststelle */
+.tdp-day.is-duty.is-tag { background: color-mix(in srgb, var(--dn-tag) 38%, transparent); }
+.tdp-day.is-duty.is-nacht { background: color-mix(in srgb, var(--dn-nacht) 42%, transparent); }
+.tdp-day.is-duty.is-both { background: linear-gradient(135deg, color-mix(in srgb, var(--dn-tag) 38%, transparent) 50%, color-mix(in srgb, var(--dn-nacht) 42%, transparent) 50%); }
+.tdp-day.is-duty.is-here.is-tag { background: var(--dn-tag); color: #1c1c1e; }
+.tdp-day.is-duty.is-here.is-nacht { background: var(--dn-nacht); color: #fff; }
+.tdp-day.is-duty.is-here.is-both { background: linear-gradient(135deg, var(--dn-tag) 50%, var(--dn-nacht) 50%); color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.5); }
+.tdp-dot.is-tag { background: var(--dn-tag); } .tdp-dot.is-nacht { background: var(--dn-nacht); }
+.tdp-dot.is-both { background: linear-gradient(135deg, var(--dn-tag) 50%, var(--dn-nacht) 50%); }
+.tdp-legend { flex-wrap: wrap; }
+.tdp-legend-sub { margin-top: 2px; font-size: 12px; color: var(--text3); }
+.tdp-lg { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; margin-right: 10px; }

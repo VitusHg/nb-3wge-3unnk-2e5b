@@ -3727,6 +3727,10 @@ function renderStats() {
           <div class="hm-legend-item"><span class="heatmap-cell hm-4"></span>7–8 Einsätze</div>
           <div class="hm-legend-item"><span class="heatmap-cell hm-5"></span>9–10 Einsätze</div>
           <div class="hm-legend-item"><span class="heatmap-cell hm-6"></span>11+ Einsätze</div>
+          <div class="hm-legend-sep"></div>
+          <div class="hm-legend-item"><span class="heatmap-cell hm-empty is-tag"></span>Rahmen orange: Tagdienst</div>
+          <div class="hm-legend-item"><span class="heatmap-cell hm-empty is-nacht"></span>Rahmen violett: Nachtdienst</div>
+          <div class="hm-legend-item"><span class="heatmap-cell hm-empty is-both"></span>beide Rahmen: Tag + Nacht</div>
         </div>
       </div>
     </div>`;
@@ -3919,6 +3923,10 @@ function renderStats() {
           <div class="hm-legend-item"><span class="heatmap-cell hm-4"></span>7–8 Einsätze</div>
           <div class="hm-legend-item"><span class="heatmap-cell hm-5"></span>9–10 Einsätze</div>
           <div class="hm-legend-item"><span class="heatmap-cell hm-6"></span>11+ Einsätze</div>
+          <div class="hm-legend-sep"></div>
+          <div class="hm-legend-item"><span class="heatmap-cell hm-empty is-tag"></span>Rahmen orange: Tagdienst</div>
+          <div class="hm-legend-item"><span class="heatmap-cell hm-empty is-nacht"></span>Rahmen violett: Nachtdienst</div>
+          <div class="hm-legend-item"><span class="heatmap-cell hm-empty is-both"></span>beide Rahmen: Tag + Nacht</div>
         </div>
       </div>
     </div>`;
@@ -4216,6 +4224,7 @@ function renderHeatmap(year) {
     if (!svc.isSeg) {                       // SEG zählt nur als Einsatz
       dayMap[key].hasService = true;
       dayMap[key].hours += +serviceDurationHours(svc);
+      const sc = shiftCode(d); if (sc) dayMap[key][sc.day ? 'tag' : 'nacht'] = true;
     }
   });
 
@@ -4309,7 +4318,10 @@ function renderHeatmap(year) {
         else { cls = 'hm-6'; title = `${dateLabel} – ${info.count} Fahrten`; }
       }
       const dayNum = inYear ? String(day.getDate()).padStart(2, '0') : '';
-      html += `<div class="heatmap-cell ${cls}" title="${escHtml(title)}">${dayNum}</div>`;
+      const inf = inYear ? dayMap[dayKey] : null;
+      const dn = inf && inf.tag && inf.nacht ? 'is-both' : inf && inf.tag ? 'is-tag' : inf && inf.nacht ? 'is-nacht' : '';
+      if (dn) title += dn === 'is-both' ? ' · Tag- und Nachtdienst' : dn === 'is-tag' ? ' · Tagdienst' : ' · Nachtdienst';
+      html += `<div class="heatmap-cell ${cls}${dn ? ' ' + dn : ''}" title="${escHtml(title)}">${dayNum}</div>`;
     }
     html += '</div>';
 
@@ -5328,8 +5340,8 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 189;
-const APP_VERSION_DATE = '01.12.2026';
+const APP_VERSION = 190;
+const APP_VERSION_DATE = '03.12.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',
   darstellung: 'Darstellung',
@@ -11022,8 +11034,10 @@ function tdpDutyDays() {
     if (!d || isNaN(d)) return;
     const k = localDateStr(d);
     const abt = findAbteilung({ location: loc || '' });
-    if (!days.has(k)) days.set(k, new Set());
-    if (abt && abt.deptId) days.get(k).add(abt.deptId);
+    if (!days.has(k)) { const set = new Set(); set.kinds = {}; days.set(k, set); }
+    const set = days.get(k);
+    if (abt && abt.deptId) set.add(abt.deptId);
+    const sc = shiftCode(d); if (sc) set.kinds[sc.day ? 'tag' : 'nacht'] = true; // Tag- bzw. Nachtdienst (nach Beginn)
   };
   state.services.filter((s) => !s.isSeg).forEach((s) => add(parseLocalDt(s.startAt), s.location));
   const cache = readIcsCache();
@@ -11076,7 +11090,9 @@ function renderTdpPopup() {
     const ds = `${y}-${String(mo + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
     const set = duty.get(ds);
     const saved = savedDays.has(ds);
-    const cls = ['tdp-day', set ? 'is-duty' : '', set && set.has(sel) ? 'is-here' : '', ds === today ? 'is-today' : '', saved ? 'has-tdp' : ''].filter(Boolean).join(' ');
+    const kd = set ? set.kinds || {} : {};
+    const dn = kd.tag && kd.nacht ? 'is-both' : kd.tag ? 'is-tag' : kd.nacht ? 'is-nacht' : '';
+    const cls = ['tdp-day', set ? 'is-duty' : '', dn, set && set.has(sel) ? 'is-here' : '', ds === today ? 'is-today' : '', saved ? 'has-tdp' : ''].filter(Boolean).join(' ');
     cells += `<a class="${cls}" ${dpLinkAttrs(tdpUrl(sel, ds))} aria-label="Tagesdienstplan ${d}.${mo + 1}.${y}${set ? ' (Dienst)' : ''}">${d}</a>`;
   }
   // immer 6 Wochen zeigen, damit das Fenster beim Blättern gleich hoch bleibt
@@ -11094,7 +11110,8 @@ function renderTdpPopup() {
       </div>
       <div class="tdp-grid">${['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map((w) => `<span class="tdp-wd">${w}</span>`).join('')}${cells}</div>
     </div>
-    <p class="tdp-legend"><span class="tdp-dot"></span> eigener Dienst · <span class="tdp-saved-mark"></span> Stand gespeichert · Tag antippen öffnet den Tagesdienstplan</p>
+    <p class="tdp-legend"><span class="tdp-lg"><span class="tdp-dot is-tag"></span>Tagdienst</span><span class="tdp-lg"><span class="tdp-dot is-nacht"></span>Nachtdienst</span><span class="tdp-lg"><span class="tdp-dot is-both"></span>beides</span><span class="tdp-lg"><span class="tdp-saved-mark"></span>Stand gespeichert</span></p>
+    <p class="tdp-legend tdp-legend-sub">Kräftig: Dienst an dieser Dienststelle, blass: woanders. Tag antippen öffnet den Tagesdienstplan.</p>
     ${(() => { const mk = `${y}-${String(mo + 1).padStart(2, '0')}`; const sv = Object.entries(state.portalPlans || {}).filter(([, p]) => (p.date || '').startsWith(mk) && stationKey(p.station) === stationKey(selName)).sort((a, b) => a[1].date.localeCompare(b[1].date)); return sv.length ? `<div class="tdp-saved"><div class="cp-sub">Gespeicherte Stände · ${sv.length}</div>${sv.map(([k, p]) => `<button type="button" class="sf-chip" data-ppv="${escHtml(k)}">${escHtml(parseLocalDt(p.date + 'T12:00').toLocaleDateString('de-AT', { weekday: 'short', day: 'numeric', month: 'numeric' }))}${p.rows.some((r) => r.self) ? ' · du' : ''}</button>`).join('')}</div>` : ''; })()}
     <button type="button" class="btn-ghost tdp-today" id="tdp-today">Heute</button>`;
   box.querySelector('#tdp-dept').onchange = (e) => { lsSet('etb_tdp_dept', e.target.value); renderTdpPopup(); };
