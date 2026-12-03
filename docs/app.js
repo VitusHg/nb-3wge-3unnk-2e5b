@@ -4265,6 +4265,63 @@ function renderHeatmap(year) {
   wireHeatmapTools(nav);
   applyHmDn();
 }
+const hmdHours = (n) => String(Math.round(n * 10) / 10).replace('.', ',') + ' h';
+/** Klick auf einen Tag: Dienste des Tages mit kurzer Einsatzübersicht und Tagesdienstplan-Links. */
+function openHeatmapDay(dayKey) {
+  const svcs = state.services.filter((x) => (x.startAt || '').slice(0, 10) === dayKey).sort((a, b) => String(a.startAt).localeCompare(String(b.startAt)));
+  const plans = Object.entries(state.portalPlans || {}).filter(([, p]) => p.date === dayKey);
+  if (!svcs.length && !plans.length) return;
+  document.querySelectorAll('.hmd-ov').forEach((x) => x.remove());
+  const d = parseLocalDt(dayKey + 'T12:00');
+  const usedPlans = new Set();
+  const nInc = svcs.reduce((n, x) => n + (x.incidents || []).length, 0);
+  const nH = svcs.filter((x) => !x.isSeg).reduce((n, x) => n + +serviceDurationHours(x), 0);
+  const incRow = (i) => {
+    const t = i.times || {}, st = INC_TIME_STEPS.filter(([k]) => t[k]).map(([k]) => t[k]);
+    const sub = [i.einsatzart ? kennzahlLabel(EINSATZART_MAP, i.einsatzart) : '', i.statKz ? 'KZ ' + kennzahlLabel(STATKZ_MAP, i.statKz) : '', i.to ? '→ ' + i.to : ''].filter(Boolean).join(' · ');
+    return `<li class="hmd-inc"><span class="hmd-inc-l">${i.lights ? '🔵' : '⚪'}</span><span class="hmd-inc-t"><b>${escHtml(i.alarmCode || 'Einsatz')}</b>${sub ? `<small>${escHtml(sub)}</small>` : ''}</span>${st.length ? `<span class="hmd-inc-z">${escHtml(st[0])}${st.length > 1 ? '–' + escHtml(st[st.length - 1]) : ''}</span>` : ''}</li>`;
+  };
+  const svcCard = (x) => {
+    const a = parseLocalDt(x.startAt), e = parseLocalDt(x.endAt);
+    const incs = incidentsNewestFirst(x.incidents || []).slice().reverse();
+    let tdp = '';
+    if (!x.isSeg) {
+      let hit = portalPlanFor(a, x.location);
+      if (hit && x.location && hit.plan.station && stationKey(hit.plan.station) !== stationKey(x.location) && x.tdp) hit = null; // fremde Dienststelle: lieber den Stand beim Dienst
+      if (hit) { usedPlans.add(hit.key); tdp = portalPlanChipHtml(hit, a, e); }
+      else if (x.tdp) tdp = `<button type="button" class="dp-tdp-chip" data-hmd-svc="${escHtml(x.id)}">📋 <span><b>Tagesdienstplan</b> · beim Dienst gespeichert</span><i aria-hidden="true">›</i></button>`;
+    }
+    const url = !x.isSeg && dienstplanUrl(x);
+    const crew = (x.colleagues || []).filter(Boolean);
+    return `<div class="hmd-svc">
+      <div class="hmd-svc-h">${x.isSeg ? '<span class="hmd-seg">⚡ SEG</span>' : shiftCodeHtml(a)}<span class="hmd-svc-t"><span><b>${escHtml(a ? formatTimeHM(a) : '')}${e ? '–' + escHtml(formatTimeHM(e)) : ''}</b>${x.isSeg ? '' : ` · ${escHtml(hmdHours(+serviceDurationHours(x)))}`}</span><small>${escHtml([x.vehicle, x.location].filter(Boolean).join(' · '))}</small></span>${x.isSeg ? '' : `<button type="button" class="btn-ghost hmd-open" data-hmd-svc="${escHtml(x.id)}">Öffnen ›</button>`}</div>
+      ${crew.length ? `<div class="hmd-crew">👥 ${escHtml(crew.join(', '))}</div>` : ''}
+      ${tdp}
+      ${url ? `<a ${portalOpenAttrs(url)} class="hmd-ext">Tagesdienstplan online ↗</a>` : ''}
+      ${incs.length ? `<div class="hmd-sub">${incs.length} ${incs.length === 1 ? 'Einsatz' : 'Einsätze'}</div><ul class="hmd-incs">${incs.map(incRow).join('')}</ul>` : '<p class="hmd-none">Keine Einsätze eingetragen.</p>'}
+    </div>`;
+  };
+  const cards = svcs.map(svcCard).join('');
+  const rest = plans.filter(([k]) => !usedPlans.has(k));
+  const ov = document.createElement('div');
+  ov.className = 'dialog-overlay lp-ov hmd-ov';
+  ov.innerHTML = `<div class="dialog-box lp-box hmd-box">
+    <div class="lp-head"><span class="lp-ic">🚑</span><div class="lp-head-t"><h3>${escHtml(d.toLocaleDateString('de-AT', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' }))}</h3><span>${svcs.length ? `${svcs.filter((x) => !x.isSeg).length} Dienst${svcs.filter((x) => !x.isSeg).length === 1 ? '' : 'e'} · ${nInc} Einsätze${nH ? ' · ' + escHtml(hmdHours(nH)) : ''}` : 'Kein Dienst im Tagebuch'}</span></div><button class="dialog-close lp-x" aria-label="Schließen">✕</button></div>
+    <div class="dialog-body lp-body">
+      ${cards}
+      ${rest.length ? `<div class="hmd-sub">${svcs.length ? 'Weitere ' : ''}Tagesdienstpläne</div>${rest.map(([key, plan]) => `<div class="hmd-plan"><small>${escHtml(plan.station || '')}</small>${portalPlanChipHtml({ key, plan })}</div>`).join('')}` : ''}
+    </div></div>`;
+  const close = () => { ov.classList.add('closing'); setTimeout(() => ov.remove(), 200); };
+  ov.querySelector('.dialog-close').onclick = close;
+  ov.addEventListener('click', (e) => {
+    if (e.target === ov) { close(); return; }
+    const b = e.target.closest('[data-hmd-svc]');
+    if (b) { const id = b.dataset.hmdSvc; close(); setTimeout(() => { selectedServiceId = id; switchTab('dienste'); openServiceDetail(id); }, 220); }
+  });
+  document.body.appendChild(ov);
+}
+document.addEventListener('click', (e) => { const c = e.target.closest && e.target.closest('#heatmap-container [data-hmday]'); if (c) openHeatmapDay(c.dataset.hmday); });
+document.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.closest && e.target.closest('#heatmap-container [data-hmday]')) { e.preventDefault(); openHeatmapDay(e.target.dataset.hmday); } });
 /** Zeitraum des Tagebuchs: erster bis letzter Dienst (mind. bis heute, mind. 3 Monate). */
 function hmSpan() {
   const ts = state.services.map((s) => parseLocalDt(s.startAt)).filter(Boolean).map((d) => d.getTime());
@@ -4398,6 +4455,7 @@ function renderHeatmapYear(year, range = null) {
     weekMap[w] = { hours: Math.round(wHours * 10) / 10, incidents: wInc };
   }
 
+  const planDays = new Set(Object.values(state.portalPlans || {}).map((p) => p.date));
   let html = '<div class="heatmap-grid">';
   // Weekday labels column
   html += '<div class="heatmap-weekdays"><div class="heatmap-wd heatmap-wd-kw">KW</div>' + WD_LABELS.map((l) => `<div class="heatmap-wd">${l}</div>`).join('') + '<div class="heatmap-week-footer-label">h</div><div class="heatmap-week-footer-label">🚑</div></div>';
@@ -4445,7 +4503,8 @@ function renderHeatmapYear(year, range = null) {
       const inf = inYear ? dayMap[dayKey] : null;
       const dn = inf && inf.tag && inf.nacht ? 'is-both' : inf && inf.tag ? 'is-tag' : inf && inf.nacht ? 'is-nacht' : '';
       if (dn) title += dn === 'is-both' ? ' · Tag- und Nachtdienst' : dn === 'is-tag' ? ' · Tagdienst' : ' · Nachtdienst';
-      html += `<div class="heatmap-cell ${cls}${dn ? ' ' + dn : ''}${inYear && dayKey === localDateStr(new Date()) ? ' is-now' : ''}" title="${escHtml(title)}">${dayNum}</div>`;
+      const clickable = inYear && (inf || planDays.has(dayKey));
+      html += `<div class="heatmap-cell ${cls}${dn ? ' ' + dn : ''}${inYear && dayKey === localDateStr(new Date()) ? ' is-now' : ''}${clickable ? ' is-click' : ''}"${clickable ? ` data-hmday="${dayKey}" role="button" tabindex="0"` : ''} title="${escHtml(title)}">${dayNum}</div>`;
     }
     html += '</div>';
 
@@ -5467,7 +5526,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 194;
+const APP_VERSION = 195;
 const APP_VERSION_DATE = '03.12.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',
