@@ -4919,3 +4919,28 @@ button.cp-act { border: none; font: inherit; font-size: 13px; font-weight: 600; 
 .hmd-plan small { color: var(--text2); font-size: 12px; }
 /* Notizfelder: ausreichend hoch, wachsen mit dem Text, am Desktop zusätzlich ziehbar */
 textarea.ta-grow, .form-group .fg-field textarea.ta-grow { min-height: 6.6em; max-height: 55vh; line-height: 1.4; resize: vertical; overflow-y: auto; box-sizing: border-box; field-sizing: fixed; }
+/* Import mehrerer Tagesdienstpläne (ETB-TDPS) */
+.pi-box.is-multi { max-width: 620px; }
+.pi-days { display: flex; flex-direction: column; gap: 8px; margin: 0 0 12px; }
+.pi-day { border: 1px solid var(--border); border-radius: 14px; background: var(--fill); overflow: hidden; }
+.pi-day > summary { list-style: none; display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; cursor: pointer; }
+.pi-day > summary::-webkit-details-marker { display: none; }
+.pi-day > summary::after { content: '›'; margin-left: auto; color: var(--text3); font-size: 18px; line-height: 20px; transition: transform .2s; }
+.pi-day[open] > summary::after { transform: rotate(90deg); }
+.pi-day-d { flex: none; min-width: 5.6em; white-space: nowrap; font-weight: 700; font-variant-numeric: tabular-nums; font-size: 14px; line-height: 20px; }
+.pi-day-t { flex: 1; min-width: 0; font-size: 14px; line-height: 20px; color: var(--text2); }
+.pi-day-t b { color: var(--text); }
+.pi-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.pi-tag { font-style: normal; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: var(--fill2); color: var(--text2); }
+.pi-tag.is-new { background: rgba(10,132,255,.18); color: #0a84ff; }
+.pi-tag.is-self { background: rgba(255,59,48,.18); color: var(--accent); }
+.pi-tag.is-ok { background: rgba(52,199,89,.16); color: #34c759; }
+.pi-day-b { padding: 4px 12px 12px; border-top: 1px solid var(--border); }
+.pi-day-b .pi-msg { background: var(--panel); }
+.pi-missing { display: flex; flex-direction: column; gap: 2px; margin: 0 0 10px; padding: 10px 12px; border-radius: 12px; background: rgba(255,159,10,.14); font-size: 13px; color: var(--text2); }
+.pi-missing b { color: #ff9f0a; }
+.pi-allnew { margin: 0 0 10px; }
+.pi-box.is-multi .pi-mine { padding: 10px 12px; border-radius: 12px; }
+.pi-box.is-multi .pi-mine-veh { font-size: 16px; }
+.pi-box.is-multi .pi-mine-veh b { font-size: 18px; }
+.pi-box.is-multi .pi-mine-time { font-size: 14px; }

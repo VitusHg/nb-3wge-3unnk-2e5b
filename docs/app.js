@@ -5538,7 +5538,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 196;
+const APP_VERSION = 197;
 const APP_VERSION_DATE = '04.12.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',
@@ -10828,19 +10828,35 @@ function isStandaloneApp() { return window.navigator.standalone === true || wind
 function portalAppUrl() { return location.origin + location.pathname; }
 function portalBookmarkletCode() { return 'javascript:' + encodeURIComponent('(' + etbPortalGrab.toString().replace(/\n\s+/g, '\n') + ')(' + JSON.stringify(portalAppUrl()) + ')'); }
 
-/** Text aus der Zwischenablage prüfen → Tagesdienstplan-Objekt oder null. */
+/** Ein Tagesdienstplan-Objekt (Format ETB-TDP) prüfen und bereinigen → Objekt oder null. */
+function cleanTdpDay(d) {
+  if (!d || d.etb !== 'tdp' || !/^\d{4}-\d{2}-\d{2}$/.test(d.date || '') || !Array.isArray(d.rows)) return null;
+  const t = (x) => toDisplayName(x).slice(0, 200);
+  const hm = (x) => (/^\d{1,2}:\d{2}$/.test(x || '') ? x.padStart(5, '0') : '');
+  return { station: t(d.station), date: d.date, title: t(d.title), at: Number(d.at) || Date.now(),
+    rows: d.rows.slice(0, 120).map((r) => ({ g: t(r.g), u: t(r.u), nr: t(r.nr), s: hm(r.s), e: hm(r.e), crew: (r.crew || []).map(t).filter(Boolean).slice(0, 20),
+      open: (r.open || []).map(t).filter(Boolean).slice(0, 20), self: r.self ? t(r.self) : '', loc: (r.loc || []).map(t).filter(Boolean).slice(0, 5), note: t(r.note) })) };
+}
+/** Text aus der Zwischenablage prüfen → ein Tag (ETB-TDP), mehrere Tage { multi, days, missing } (ETB-TDPS) oder null. */
 function parsePortalText(text) {
-  const m = String(text || '').trim().match(/^ETB-TDP\s+(\{[\s\S]*\})\s*$/);
+  const str = String(text || '').trim();
+  const mm = str.match(/^ETB-TDPS\s+(\{[\s\S]*\})\s*$/);
+  if (mm) {
+    try {
+      const o = JSON.parse(mm[1]);
+      if (!o || o.etb !== 'tdps' || !Array.isArray(o.days)) return null;
+      const byKey = new Map();
+      o.days.slice(0, 120).map(cleanTdpDay).filter(Boolean).forEach((d) => { const k = portalPlanKey(d.station, d.date); const x = byKey.get(k); if (!x || d.at > x.at) byKey.set(k, d); });
+      const days = [...byKey.values()].sort((x, y) => x.date.localeCompare(y.date) || x.station.localeCompare(y.station));
+      const missing = (Array.isArray(o.missing) ? o.missing : []).slice(0, 60).map((x) => ({ date: /^\d{4}-\d{2}-\d{2}$/.test((x && x.date) || '') ? x.date : '', why: toDisplayName((x && x.why) || '').slice(0, 120) }));
+      if (!days.length) return null;
+      if (days.length === 1 && !missing.length) return days[0];
+      return { multi: true, at: Number(o.at) || Date.now(), days, missing };
+    } catch (_) { return null; }
+  }
+  const m = str.match(/^ETB-TDP\s+(\{[\s\S]*\})\s*$/);
   if (!m) return null;
-  try {
-    const d = JSON.parse(m[1]);
-    if (!d || d.etb !== 'tdp' || !/^\d{4}-\d{2}-\d{2}$/.test(d.date || '') || !Array.isArray(d.rows)) return null;
-    const t = (x) => toDisplayName(x).slice(0, 200);
-    const hm = (x) => (/^\d{1,2}:\d{2}$/.test(x || '') ? x.padStart(5, '0') : '');
-    return { station: t(d.station), date: d.date, title: t(d.title), at: Number(d.at) || Date.now(),
-      rows: d.rows.slice(0, 120).map((r) => ({ g: t(r.g), u: t(r.u), nr: t(r.nr), s: hm(r.s), e: hm(r.e), crew: (r.crew || []).map(t).filter(Boolean).slice(0, 20),
-        open: (r.open || []).map(t).filter(Boolean).slice(0, 20), self: r.self ? t(r.self) : '', loc: (r.loc || []).map(t).filter(Boolean).slice(0, 5), note: t(r.note) })) };
-  } catch (_) { return null; }
+  try { return cleanTdpDay(JSON.parse(m[1])); } catch (_) { return null; }
 }
 /** Beginn/Ende einer Zeile als lokale Zeitangaben (Ende vor Beginn → nächster Tag). */
 function tdpRowTimes(date, r) {
@@ -10872,6 +10888,7 @@ function showPortalPasteBox(msg) {
     <div class="dialog-body lp-body">
       ${msg ? `<p class="pi-msg">${escHtml(msg)}</p>` : ''}
       <p class="cp-line">1. Im Portal den Tagesdienstplan öffnen · 2. Lesezeichen „→ Einsatztagebuch“ antippen · 3. „Kopieren“ · 4. hier einfügen:</p>
+      <p class="cp-line">Mit dem Userskript geht's auch gesammelt: auf der Portal-Startseite „Alle kommenden Dienste → Einsatztagebuch“ – dann kommen alle Tage auf einmal.</p>
       <textarea id="pi-text" rows="4" placeholder="Hier einfügen (lange tippen → Einsetzen)"></textarea>
       <div class="ms-actions"><button type="button" class="btn-secondary" id="pi-help">Lesezeichen einrichten</button><button type="button" class="btn-primary" id="pi-go">Übernehmen</button></div>
     </div></div>`;
@@ -10881,7 +10898,7 @@ function showPortalPasteBox(msg) {
   ov.querySelector('#pi-help').onclick = () => { close(); openSettingsSection('portal'); };
   ov.querySelector('#pi-go').onclick = () => {
     const d = parsePortalText(ov.querySelector('#pi-text').value);
-    if (!d) { toast('Das ist kein Tagesdienstplan aus dem Lesezeichen.', 'error', 3500); return; }
+    if (!d) { toast('Das ist kein Tagesdienstplan aus dem Lesezeichen bzw. Userskript.', 'error', 3500); return; }
     close(); setTimeout(() => openPortalImport(d), 220);
   };
   document.body.appendChild(ov);
@@ -10990,10 +11007,9 @@ function deletePortalData(key, { logOnly = false } = {}) {
   saveState();
 }
 
-function openPortalImport(d) {
+/** Einen eingefügten Tag auswerten: Stand merken, eigene Zeilen den Tagebuch-Diensten zuordnen, Abweichungen ermitteln. */
+function portalDayModel(d, fmt) {
   const rec = recordPortalPlan(d);
-  const fmt = lsGet(PORTAL_VEHFMT_KEY) || 'nr';
-  const keep = lsGet(PORTAL_KEEP_KEY) !== '0';
   const p2 = (n) => String(n).padStart(2, '0');
   const tm = (x) => { const z = parseLocalDt(x); return z ? `${p2(z.getHours())}:${p2(z.getMinutes())}` : ''; };
   const norm = (x) => String(x).toLowerCase().replace(/\s+/g, ' ').trim();
@@ -11036,83 +11052,137 @@ function openPortalImport(d) {
     });
     saveState();
   }
-  const sinceStr = rec.prev ? `${new Date(rec.prev.at).toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit' })} ${formatTimeHM(new Date(rec.prev.at))}` : '';
-  const changesHtml = !rec.prev ? '<p class="pi-msg">✓ Erster Stand für diesen Tag gespeichert – auch ohne Tagebuch-Eintrag. Du findest ihn im Dienstplan beim Dienst; beim nächsten Einfügen siehst du hier, was sich geändert hat.</p>'
-    : !rec.changes.length ? `<p class="pi-msg">✓ Keine Änderungen seit ${escHtml(sinceStr)}.</p>`
-    : `<div class="cp-sub">Änderungen seit ${escHtml(sinceStr)} · ${rec.changes.length}</div><ul class="pi-diff">${rec.changes.map((c) => `<li${c.self ? ' class="is-self"' : ''}>${escHtml(c.t)}</li>`).join('')}</ul>`;
-  const dayStr = parseLocalDt(d.date + 'T12:00').toLocaleDateString('de-AT', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' });
-  const anyNr = mineRows.find(({ r }) => r.nr);
+  const newOn = unmatched.map((m) => !!(m.t && (m.t.b - m.t.a) > 2 * 3600e3 && +m.t.a - Date.now() < 8 * 864e5));
+  const hasAction = !!(groups.length || unmatched.some((m) => m.t) || fallbackSvc);
+  return { d, rec, mineRows, groups, unmatched, newOn, fallbackSvc, hasAction, tm };
+}
+/** Import-Fenster für einen Tag (ETB-TDP) oder viele Tage auf einmal (ETB-TDPS, { multi, days, missing }). */
+function openPortalImport(input) {
+  const multi = !!(input && input.multi);
+  const days = multi ? input.days : [input];
+  const missing = multi ? input.missing || [] : [];
+  const fmt = lsGet(PORTAL_VEHFMT_KEY) || 'nr';
+  const keep = lsGet(PORTAL_KEEP_KEY) !== '0';
+  const models = days.map((d) => portalDayModel(d, fmt));
+  const fmtDay = (iso, long) => parseLocalDt(iso + 'T12:00').toLocaleDateString('de-AT', long ? { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' } : { weekday: 'short', day: '2-digit', month: '2-digit' });
+  const sinceOf = (M) => (M.rec.prev ? `${new Date(M.rec.prev.at).toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit' })} ${formatTimeHM(new Date(M.rec.prev.at))}` : '');
+  const changesHtml = (M) => !M.rec.prev ? (multi ? '<p class="pi-msg">✓ Erster Stand für diesen Tag gespeichert.</p>' : '<p class="pi-msg">✓ Erster Stand für diesen Tag gespeichert – auch ohne Tagebuch-Eintrag. Du findest ihn im Dienstplan beim Dienst; beim nächsten Einfügen siehst du hier, was sich geändert hat.</p>')
+    : !M.rec.changes.length ? `<p class="pi-msg">✓ Keine Änderungen seit ${escHtml(sinceOf(M))}.</p>`
+    : `<div class="cp-sub">Änderungen seit ${escHtml(sinceOf(M))} · ${M.rec.changes.length}</div><ul class="pi-diff">${M.rec.changes.map((c) => `<li${c.self ? ' class="is-self"' : ''}>${escHtml(c.t)}</li>`).join('')}</ul>`;
   const mineCard = ({ r }) => { const c = r.crew.filter((n) => !sameName(n, r.self)); return `<div class="pi-mine">
       <div class="pi-mine-veh">${escHtml(r.u)} <b>${escHtml(r.nr || '')}</b> <span class="pi-mine-time">${escHtml(r.s)}–${escHtml(r.e)}</span></div>
       ${c.length ? `<div>mit ${escHtml(c.join(', '))}</div>` : ''}
       ${r.note || r.loc.length ? `<small>${escHtml([r.loc.join(' · '), r.note].filter(Boolean).join(' · '))}</small>` : ''}</div>`; };
-  const groupHtml = (g, gi) => `<section class="pi-group">
-      <div class="cp-sub">${g.rows.length > 1 ? `${g.rows.length} Teile → ` : ''}Dein Dienst im Tagebuch · ${escHtml(g.svc.vehicle || 'Dienst')} ${escHtml(tm(g.svc.startAt))}–${escHtml(tm(g.svc.endAt))}</div>
+  const groupHtml = (M, di) => (g, gi) => `<section class="pi-group">
+      <div class="cp-sub">${g.rows.length > 1 ? `${g.rows.length} Teile → ` : ''}Dein Dienst im Tagebuch · ${escHtml(g.svc.vehicle || 'Dienst')} ${escHtml(M.tm(g.svc.startAt))}–${escHtml(M.tm(g.svc.endAt))}</div>
       ${g.rows.map(mineCard).join('')}
-      ${g.changes.length ? `<div class="pi-changes">${g.changes.map(([k, l, txt, on]) => `<label class="pi-chg"><input type="checkbox" data-chg="${gi}-${k}"${on ? ' checked' : ''}><span><b>${l}</b> ${escHtml(txt)}</span></label>`).join('')}</div>` : '<p class="cp-line">✓ Stimmt mit deinem Dienst überein.</p>'}
+      ${g.changes.length ? `<div class="pi-changes">${g.changes.map(([k, l, txt, on]) => `<label class="pi-chg"><input type="checkbox" data-chg="${di}-${gi}-${k}"${on ? ' checked' : ''}><span><b>${l}</b> ${escHtml(txt)}</span></label>`).join('')}</div>` : '<p class="cp-line">✓ Stimmt mit deinem Dienst überein.</p>'}
     </section>`;
-  const newHtml = (m, ni) => `<section class="pi-group is-new">
+  const newHtml = (M, di) => (m, ni) => `<section class="pi-group is-new">
       <div class="cp-sub">Noch nicht im Tagebuch · im Dienstplan gespeichert ✓</div>
       ${mineCard(m)}
-      ${m.t ? `<label class="pi-chg"><input type="checkbox" data-new="${ni}"${(m.t.b - m.t.a) > 2 * 3600e3 && +m.t.a - Date.now() < 8 * 864e5 ? ' checked' : ''}><span><b>Jetzt schon im Tagebuch anlegen</b> ${escHtml(m.r.s)}–${escHtml(m.r.e)}</span></label>` : ''}
+      ${m.t ? `<label class="pi-chg"><input type="checkbox" data-new="${di}-${ni}"${M.newOn[ni] ? ' checked' : ''}><span><b>Jetzt schon im Tagebuch anlegen</b> ${escHtml(m.r.s)}–${escHtml(m.r.e)}</span></label>` : ''}
     </section>`;
   const rowHtml = (r) => `<li class="pi-row${r.self ? ' is-self' : ''}">
       <span class="pi-unit"><b>${escHtml(r.u)}</b>${r.nr ? ` <span>${escHtml(r.nr)}</span>` : ''}</span>
       <span class="pi-time">${escHtml(r.s)}–${escHtml(r.e)}</span>
       <span class="pi-crew">${r.crew.map((n) => `<span${sameName(n, r.self) ? ' class="is-me"' : ''}>${escHtml(n)}</span>`).join(', ')}${r.open.length ? `${r.crew.length ? ', ' : ''}<i>${r.open.map(escHtml).join(', ')}</i>` : ''}</span>
       ${r.note || r.loc.length ? `<small>${escHtml([r.loc.join(' · '), r.note].filter(Boolean).join(' · '))}</small>` : ''}</li>`;
-  const hasAction = groups.length || unmatched.some((m) => m.t) || fallbackSvc;
+  const dayBody = (M, di) => `${changesHtml(M)}
+      ${!M.mineRows.length ? '<p class="pi-msg">Du bist an diesem Tag in diesem Tagesdienstplan nicht eingeteilt.</p>' : ''}
+      ${M.groups.map(groupHtml(M, di)).join('')}
+      ${M.unmatched.map(newHtml(M, di)).join('')}
+      <details class="pi-all"><summary>Tagesdienstplan anzeigen · ${M.d.rows.length} Fahrzeuge</summary><ul class="pi-list">${M.d.rows.map(rowHtml).join('')}</ul></details>`;
+  // Überblick je Tag (nur bei mehreren Tagen)
+  const nSelfCh = (M) => (M.rec.prev ? M.rec.changes.filter((c) => c.self).length : 0);
+  const dayTags = (M) => {
+    const t = [];
+    const nAbw = M.groups.reduce((n, g) => n + g.changes.length, 0);
+    if (!M.rec.prev) t.push(['neu', 'is-new']);
+    else if (M.rec.changes.length) t.push([`${M.rec.changes.length} Änderung${M.rec.changes.length === 1 ? '' : 'en'}`, nSelfCh(M) ? 'is-self' : '']);
+    else t.push(['unverändert', 'is-ok']);
+    if (nAbw) t.push([`${nAbw} abzugleichen`, 'is-self']);
+    if (M.unmatched.length) t.push(['nicht im Tagebuch', '']);
+    else if (M.groups.length && !nAbw) t.push(['im Tagebuch ✓', 'is-ok']);
+    if (!M.mineRows.length) t.push(['nicht eingeteilt', '']);
+    return t.map(([x, c]) => `<em class="pi-tag ${c}">${escHtml(x)}</em>`).join('');
+  };
+  const dayHead = (M) => { const me = M.mineRows.map(({ r }) => `${tdpLabel(r)} ${r.s}–${r.e}`).join(', '); return `<span class="pi-day-d">${escHtml(fmtDay(M.d.date))}</span><span class="pi-day-t"><b>${escHtml(M.d.station || 'Tagesdienstplan')}</b>${me ? ` · ${escHtml(me)}` : ''}<span class="pi-tags">${dayTags(M)}</span></span>`; };
+  const dayOpen = (M) => M.groups.some((g) => g.changes.length) || nSelfCh(M) > 0 || M.newOn.some(Boolean);
+  const anyNr = models.flatMap((M) => M.mineRows).find(({ r }) => r.nr);
+  const hasAction = models.some((M) => M.hasAction);
+  const newCount = models.reduce((n, M) => n + M.unmatched.filter((m) => m.t).length, 0);
+  const nNew = models.filter((M) => !M.rec.prev).length, nCh = models.filter((M) => M.rec.prev && M.rec.changes.length).length;
+  const head = multi
+    ? `<h3>Tagesdienstpläne · ${models.length} Tage</h3><span>${escHtml(fmtDay(days[0].date))} – ${escHtml(fmtDay(days[days.length - 1].date))}${nNew ? ` · ${nNew} neu` : ''}${nCh ? ` · ${nCh} geändert` : ''}</span>`
+    : `<h3>${escHtml(days[0].station || 'Tagesdienstplan')}</h3><span>${escHtml(fmtDay(days[0].date, true))} · ${days[0].rows.length} Fahrzeuge${models[0].mineRows.length > 1 ? ` · du ${models[0].mineRows.length}× eingeteilt` : ''}</span>`;
+  const body = multi
+    ? `<p class="pi-msg">✓ Alle ${models.length} Tagesdienstpläne im Dienstplan gespeichert.</p>
+      ${missing.length ? `<div class="pi-missing"><b>${missing.length} ${missing.length === 1 ? 'Tag' : 'Tage'} nicht geladen</b>${missing.map((x) => `<span>${escHtml(x.date ? fmtDay(x.date) : '?')} · ${escHtml(x.why || 'unbekannt')}</span>`).join('')}</div>` : ''}
+      ${newCount > 1 ? `<label class="pi-chg pi-allnew"><input type="checkbox" id="pi-allnew"><span><b>Alle ${newCount} fehlenden Dienste im Tagebuch anlegen</b> – vorgewählt sind die der nächsten 8 Tage</span></label>` : ''}
+      <div class="pi-days">${models.map((M, di) => `<details class="pi-day"${dayOpen(M) ? ' open' : ''}><summary>${dayHead(M)}</summary><div class="pi-day-b">${dayBody(M, di)}</div></details>`).join('')}</div>`
+    : dayBody(models[0], 0);
   document.querySelectorAll('.pi-ov').forEach((x) => x.remove());
   const ov = document.createElement('div');
   ov.className = 'dialog-overlay lp-ov pi-ov'; ov.style.zIndex = '2000';
-  ov.innerHTML = `<div class="dialog-box lp-box pi-box" style="--mc:#ff3b30">
-    <div class="lp-head"><span class="lp-ic">📋</span><div class="lp-head-t"><h3>${escHtml(d.station || 'Tagesdienstplan')}</h3><span>${escHtml(dayStr)} · ${d.rows.length} Fahrzeuge${mineRows.length > 1 ? ` · du ${mineRows.length}× eingeteilt` : ''}</span></div><button class="dialog-close lp-x" aria-label="Schließen">✕</button></div>
+  ov.innerHTML = `<div class="dialog-box lp-box pi-box${multi ? ' is-multi' : ''}" style="--mc:#ff3b30">
+    <div class="lp-head"><span class="lp-ic">📋</span><div class="lp-head-t">${head}</div><button class="dialog-close lp-x" aria-label="Schließen">✕</button></div>
     <div class="dialog-body lp-body">
-      ${changesHtml}
-      ${!mineRows.length ? '<p class="pi-msg">Du bist an diesem Tag in diesem Tagesdienstplan nicht eingeteilt.</p>' : ''}
-      ${groups.map(groupHtml).join('')}
-      ${unmatched.map(newHtml).join('')}
+      ${body}
       ${anyNr ? `<div class="pi-fmt"><span>Fahrzeug eintragen als</span><div class="pm-seg"><button type="button" data-fmt="nr"${fmt === 'nr' ? ' class="is-on"' : ''}>${escHtml(anyNr.r.nr)}</button><button type="button" data-fmt="full"${fmt === 'full' ? ' class="is-on"' : ''}>${escHtml(anyNr.r.u + ' ' + anyNr.r.nr)}</button></div></div>` : ''}
-      ${hasAction ? `<label class="pi-chg"><input type="checkbox" id="pi-keep"${keep ? ' checked' : ''}><span><b>Ganzen Tagesdienstplan beim Dienst speichern</b> – alle Fahrzeuge mit Besatzung, Stand ${escHtml(formatTimeHM(new Date(d.at)))}</span></label>` : ''}
-      <details class="pi-all"><summary>Tagesdienstplan anzeigen</summary><ul class="pi-list">${d.rows.map(rowHtml).join('')}</ul></details>
+      ${hasAction ? `<label class="pi-chg"><input type="checkbox" id="pi-keep"${keep ? ' checked' : ''}><span><b>${multi ? 'Ganze Tagesdienstpläne beim jeweiligen Dienst speichern' : 'Ganzen Tagesdienstplan beim Dienst speichern'}</b> – alle Fahrzeuge mit Besatzung${multi ? '' : `, Stand ${escHtml(formatTimeHM(new Date(days[0].at)))}`}</span></label>` : ''}
       <div class="ms-actions">
         <button type="button" class="btn-secondary" id="pi-cancel">${hasAction ? 'Abbrechen' : 'Schließen'}</button>
-        ${hasAction ? `<button type="button" class="btn-primary" id="pi-apply">${groups.length || fallbackSvc ? 'Übernehmen' : 'Fertig'}</button>` : ''}
+        ${hasAction ? `<button type="button" class="btn-primary" id="pi-apply">${models.some((M) => M.groups.length || M.fallbackSvc) ? 'Übernehmen' : 'Fertig'}</button>` : ''}
       </div>
     </div></div>`;
   const close = () => { ov.classList.add('closing'); setTimeout(() => ov.remove(), 200); refreshAfterPlanChange(); };
   ov.querySelector('.dialog-close').onclick = close;
   ov.querySelector('#pi-cancel').onclick = close;
   ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
-  ov.querySelectorAll('[data-fmt]').forEach((b) => b.addEventListener('click', () => { lsSet(PORTAL_VEHFMT_KEY, b.dataset.fmt === 'full' ? 'full' : null); ov.remove(); openPortalImport(d); }));
-  const snapshot = () => ({ station: d.station, date: d.date, at: d.at, rows: d.rows });
+  ov.querySelectorAll('[data-fmt]').forEach((b) => b.addEventListener('click', () => { lsSet(PORTAL_VEHFMT_KEY, b.dataset.fmt === 'full' ? 'full' : null); ov.remove(); openPortalImport(input); }));
+  const allNew = ov.querySelector('#pi-allnew');
+  if (allNew) {
+    const boxes = [...ov.querySelectorAll('[data-new]')];
+    const sync = () => { const n = boxes.filter((b) => b.checked).length; allNew.checked = n === boxes.length; allNew.indeterminate = n > 0 && n < boxes.length; };
+    allNew.onchange = () => { boxes.forEach((b) => { b.checked = allNew.checked; }); if (allNew.checked) boxes.forEach((b) => { const d = b.closest('details'); if (d) d.open = true; }); };
+    boxes.forEach((b) => b.addEventListener('change', sync)); sync();
+  }
   const keepOn = () => { const k = ov.querySelector('#pi-keep'); const on = !!(k && k.checked); lsSet(PORTAL_KEEP_KEY, on ? null : '0'); return on; };
   const apply = ov.querySelector('#pi-apply');
   if (apply) apply.onclick = () => {
     const on = (k) => { const c = ov.querySelector(`[data-chg="${k}"]`); return !!(c && c.checked); };
     const kept = keepOn();
-    groups.forEach((g, gi) => {
-      const svc = g.svc;
-      if (on(`${gi}-vehicle`)) svc.vehicle = tdpVehicleName(g.veh.r);
-      if (g.veh.r.u) svc.vehicleType = g.veh.r.u;
-      if (on(`${gi}-crew`)) svc.colleagues = g.crew.slice();
-      if (on(`${gi}-time`) && g.t) { svc.startAt = g.t.startAt; svc.endAt = g.t.endAt; }
-      if (!svc.location && d.station) svc.location = d.station;
-      if (kept) svc.tdp = snapshot();
+    let created = 0, updated = 0, lastNew = null;
+    models.forEach((M, di) => {
+      const d = M.d;
+      const snapshot = () => ({ station: d.station, date: d.date, at: d.at, rows: d.rows });
+      M.groups.forEach((g, gi) => {
+        const svc = g.svc; let ch = false;
+        if (on(`${di}-${gi}-vehicle`)) { svc.vehicle = tdpVehicleName(g.veh.r); ch = true; }
+        if (g.veh.r.u) svc.vehicleType = g.veh.r.u;
+        if (on(`${di}-${gi}-crew`)) { svc.colleagues = g.crew.slice(); ch = true; }
+        if (on(`${di}-${gi}-time`) && g.t) { svc.startAt = g.t.startAt; svc.endAt = g.t.endAt; ch = true; }
+        if (!svc.location && d.station) svc.location = d.station;
+        if (kept) svc.tdp = snapshot();
+        if (ch) updated++;
+      });
+      M.unmatched.forEach((m, ni) => {
+        const c = ov.querySelector(`[data-new="${di}-${ni}"]`);
+        if (!c || !c.checked || !m.t) return;
+        const nsv = { id: uid(), startAt: m.t.startAt, endAt: m.t.endAt, vehicle: tdpVehicleName(m.r), vehicleType: m.r.u, location: d.station, colleagues: m.r.crew.filter((n) => !sameName(n, m.r.self)), note: '', incidents: [], isSeg: false };
+        if (kept) nsv.tdp = snapshot();
+        state.services.push(nsv); created++; lastNew = nsv;
+      });
+      if (M.fallbackSvc && kept) M.fallbackSvc.tdp = snapshot();
     });
-    let created = 0, lastNew = null;
-    unmatched.forEach((m, ni) => {
-      const c = ov.querySelector(`[data-new="${ni}"]`);
-      if (!c || !c.checked || !m.t) return;
-      const nsv = { id: uid(), startAt: m.t.startAt, endAt: m.t.endAt, vehicle: tdpVehicleName(m.r), vehicleType: m.r.u, location: d.station, colleagues: m.r.crew.filter((n) => !sameName(n, m.r.self)), note: '', incidents: [], isSeg: false };
-      if (kept) nsv.tdp = snapshot();
-      state.services.push(nsv); created++; lastNew = nsv;
-    });
-    if (fallbackSvc && kept) fallbackSvc.tdp = snapshot();
     saveState(); close();
-    toast(created ? `Übernommen · ${created} ${created === 1 ? 'Dienst' : 'Dienste'} angelegt.` : groups.length || fallbackSvc ? 'Aus dem Portal übernommen.' : 'Im Dienstplan gespeichert.', 'success');
+    const anyGroup = models.some((M) => M.groups.length || M.fallbackSvc);
+    toast(multi
+      ? [`${models.length} Tagesdienstpläne gespeichert`, updated ? `${updated} ${updated === 1 ? 'Dienst' : 'Dienste'} abgeglichen` : '', created ? `${created} ${created === 1 ? 'Dienst' : 'Dienste'} angelegt` : ''].filter(Boolean).join(' · ') + '.'
+      : created ? `Übernommen · ${created} ${created === 1 ? 'Dienst' : 'Dienste'} angelegt.` : anyGroup ? 'Aus dem Portal übernommen.' : 'Im Dienstplan gespeichert.', 'success', multi ? 3500 : undefined);
     refreshAfterPlanChange();
-    if (created === 1 && !groups.length) { selectedServiceId = lastNew.id; setTimeout(() => { switchTab('dienste'); openServiceDetail(lastNew.id); }, 220); }
+    if (!multi && created === 1 && !models[0].groups.length) { selectedServiceId = lastNew.id; setTimeout(() => { switchTab('dienste'); openServiceDetail(lastNew.id); }, 220); }
   };
   document.body.appendChild(ov);
 }
