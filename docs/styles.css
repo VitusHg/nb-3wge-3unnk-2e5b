@@ -4917,3 +4917,5 @@ button.cp-act { border: none; font: inherit; font-size: 13px; font-weight: 600; 
 .hmd-none { font-size: 13px; color: var(--text3); margin: 0; }
 .hmd-plan { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 10px; }
 .hmd-plan small { color: var(--text2); font-size: 12px; }
+/* Notizfelder: ausreichend hoch, wachsen mit dem Text, am Desktop zusätzlich ziehbar */
+textarea.ta-grow, .form-group .fg-field textarea.ta-grow { min-height: 6.6em; max-height: 55vh; line-height: 1.4; resize: vertical; overflow-y: auto; box-sizing: border-box; field-sizing: fixed; }

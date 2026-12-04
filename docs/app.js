@@ -724,6 +724,16 @@ function formatDateDisplay(str) {
   return d.toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit', year: 'numeric' });
 }
 
+/** Notizfelder wachsen mit dem Text (mind. ca. 4 Zeilen, max. etwas über die halbe Bildschirmhöhe, dann Scrollen). */
+function autoGrowTa(el) {
+  if (!el || !el.isConnected) return;
+  el.style.height = 'auto';
+  if (!el.offsetParent) return; // unsichtbar: CSS-Mindesthöhe genügt
+  el.style.height = Math.min(el.scrollHeight + 2, Math.round(window.innerHeight * 0.55)) + 'px';
+}
+function autoGrowSoon(el) { autoGrowTa(el); requestAnimationFrame(() => autoGrowTa(el)); setTimeout(() => autoGrowTa(el), 320); }
+document.addEventListener('input', (e) => { if (e.target.matches && e.target.matches('textarea.ta-grow')) autoGrowTa(e.target); });
+document.addEventListener('focusin', (e) => { if (e.target.matches && e.target.matches('textarea.ta-grow')) autoGrowTa(e.target); });
 function serviceDurationHours(svc) {
   const start = parseLocalDt(svc.startAt);
   const end = parseLocalDt(svc.endAt);
@@ -1910,6 +1920,7 @@ function openServiceDialog(serviceId, prefill = null) {
   document.getElementById('svc-location').value = svc ? (svc.location || '') : (prefill?.location || '');
   document.getElementById('svc-vehicle').value = svc ? (svc.vehicle || '') : (prefill?.vehicle || '');
   document.getElementById('svc-note').value = svc ? (svc.note || '') : '';
+  autoGrowSoon(document.getElementById('svc-note'));
   customEl.value = '';
   svcColleagues = svc ? [...(svc.colleagues || [])] : [...(prefill?.colleagues || [])];
   const deleteBtn = document.getElementById('btn-svc-delete');
@@ -2056,6 +2067,7 @@ function openIncidentDialog(serviceId, incidentId, opts = {}) {
   renderYobChips();
   document.getElementById('pzc-prio').value = src && src.pzc ? (src.pzc.prio || '') : '';
   document.getElementById('inc-note').value = inc ? (inc.note || '') : '';
+  autoGrowSoon(document.getElementById('inc-note'));
   setupIncExtras(inc);
   setupKennzahlField('einsatzart', EINSATZART_MAP, EINSATZART_CODES, src ? src.einsatzart : '');
   setupKennzahlField('statkz', STATKZ_MAP, STATKZ_CODES, src ? src.statKz : '');
@@ -5526,8 +5538,8 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 195;
-const APP_VERSION_DATE = '03.12.2026';
+const APP_VERSION = 196;
+const APP_VERSION_DATE = '04.12.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',
   darstellung: 'Darstellung',
