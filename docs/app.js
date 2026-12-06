@@ -236,6 +236,7 @@ function defaultState() {
     dienststellen: [],
     places: [],
     placeAddresses: {},
+    nameAliases: {},
     portalPlans: {},
   };
 }
@@ -259,6 +260,9 @@ function normalizeState(s) {
       if (v.date < cut) { delete v.log; delete v.lastChanges; delete v.prevAt; }
       else v.log = Array.isArray(v.log) ? v.log.filter(isObj).slice(-60) : [];
     }); }
+  // Umbenannte Personen: alter Name (klein) → neuer Name, wird beim Portal-Import angewendet
+  s.nameAliases = (s.nameAliases && typeof s.nameAliases === 'object' && !Array.isArray(s.nameAliases))
+    ? Object.fromEntries(Object.entries(s.nameAliases).map(([k, v]) => [String(k).trim().toLowerCase(), toDisplayName(v)]).filter(([k, v]) => k && v)) : {};
   s.placeAddresses = (s.placeAddresses && typeof s.placeAddresses === 'object' && !Array.isArray(s.placeAddresses))
     ? Object.fromEntries(Object.entries(s.placeAddresses).map(([k, v]) => [String(k).trim().toLowerCase().replace(/\s+/g, ' '), toDisplayName(v)]).filter(([k, v]) => k && v)) : {};
   s.places = Array.isArray(s.places) ? [...new Set(s.places.map((x) => (typeof x === 'string' ? x.trim() : '')).filter(Boolean))] : [];
@@ -5538,8 +5542,8 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 197;
-const APP_VERSION_DATE = '04.12.2026';
+const APP_VERSION = 198;
+const APP_VERSION_DATE = '06.12.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',
   darstellung: 'Darstellung',
@@ -6730,11 +6734,12 @@ async function renderIconCacheRow() {
 
 /** Fahrzeug zentral umbenennen: Dienste, weitere Einsatzmittel, Icon-Zuweisung. Gibt die Zahl geänderter Dienste zurück.
  *  Gibt es den neuen Namen schon, werden beide zusammengeführt (Icon des Ziels bleibt, sonst das bisherige). */
-function renameVehicle(oldName, newName) {
+function renameVehicle(oldName, newName, since = '') {
   const from = String(oldName || '').trim(), to = toDisplayName(newName);
   if (!from || !to || from === to) return 0;
   let n = 0;
   state.services.forEach((svc) => {
+    if (since && (svc.startAt || '').slice(0, 10) < since) return; // nur ab Datum (Fahrzeug getauscht)
     let hit = false;
     if (sameName(svc.vehicle, from)) { svc.vehicle = to; hit = true; }
     (svc.incidents || []).forEach((inc) => {
@@ -6747,7 +6752,7 @@ function renameVehicle(oldName, newName) {
   const oldKey = Object.keys(va).find((k) => sameName(k, from));
   const newKey = Object.keys(va).find((k) => sameName(k, to) && !sameName(k, from));
   const icon = (newKey && va[newKey]) || (oldKey ? va[oldKey] : null) || null;
-  if (oldKey !== undefined) delete va[oldKey];
+  if (oldKey !== undefined && !since) delete va[oldKey];
   if (newKey !== undefined && newKey !== to) delete va[newKey];
   va[to] = icon;
   return n;
@@ -7364,7 +7369,7 @@ function buildExportPayload(sel) {
   const payload = { version: 2, exportedAt: new Date().toISOString() };
   if (sel.profile) payload.profile = { displayName: state.profile.displayName || '' };
   if (sel.profile) payload.dienststellen = state.dienststellen || [];
-  if (sel.profile) { payload.places = state.places || []; payload.placeAddresses = state.placeAddresses || {}; }
+  if (sel.profile) { payload.places = state.places || []; payload.placeAddresses = state.placeAddresses || {}; payload.nameAliases = state.nameAliases || {}; }
   if (sel.services && Object.keys(state.portalPlans || {}).length) payload.portalPlans = state.portalPlans;
   if (sel.calendar) payload.dienstplanWorker = lsGet(DP_WORKER_KEY); // Zugangsschlüssel bewusst nicht im Export
   if (sel.services) payload.services = toCompatExport().shifts;
@@ -7459,6 +7464,7 @@ function doSelectiveImport(data, chosen) {
     if (Array.isArray(data.dienststellen || data.abteilungen)) state.dienststellen = data.dienststellen || data.abteilungen; // ältere Sicherungen: „abteilungen“
     if (Array.isArray(data.places)) state.places = [...new Set([...(state.places || []), ...data.places])];
     if (data.placeAddresses && typeof data.placeAddresses === 'object') state.placeAddresses = { ...(state.placeAddresses || {}), ...data.placeAddresses };
+    if (data.nameAliases && typeof data.nameAliases === 'object') state.nameAliases = { ...(state.nameAliases || {}), ...data.nameAliases };
     if (data.portalPlans && typeof data.portalPlans === 'object') state.portalPlans = { ...(state.portalPlans || {}), ...data.portalPlans };
     msgs.push('Profil');
   }
@@ -8274,6 +8280,7 @@ function openColleagueProfile(name) {
   const vic = veh ? vehicleIconSrc(veh[0]) : '';
   const vibe = !duty.length ? '' : avgWith >= avgAll + 0.5 ? '🌪️ wilder' : avgWith <= avgAll - 0.5 ? '🍀 ruhiger' : '⚖️ wie immer';
   document.getElementById('colleague-title').textContent = 'Kolleg:in';
+  setProfileEdit('person', name);
   box.innerHTML = `<div class="cp-head">
       <span class="cp-av" style="--h:${colleagueHue(name)}">${escHtml(colleagueInitials(name))}</span>
       <div><h3>${escHtml(name)}</h3><span>${escHtml(span)}</span></div>
@@ -8331,6 +8338,7 @@ function openVehicleProfile(name) {
   const vlink = (k, n) => `<span class="crew-link" role="button" data-vehicle="${escHtml(k)}">${escHtml(k)} · ${n}×</span>`;
   const sub = [own.length ? `${duty.length} ${duty.length === 1 ? 'Dienst' : 'Dienste'}` : '', joint.length ? `${joint.length} gemeinsame ${joint.length === 1 ? 'Einsatz' : 'Einsätze'}` : ''].filter(Boolean).join(' · ');
   document.getElementById('colleague-title').textContent = 'Fahrzeug';
+  setProfileEdit('vehicle', name);
   box.innerHTML = `<div class="cp-head">
       <span class="cp-vimg">${ic ? `<img src="${escHtml(ic)}" alt="">` : '🚑'}</span>
       <div><h3>${escHtml(name)}</h3><span>${sub || 'noch keine Einträge'}${firstSeen ? ` · seit ${escHtml(day(firstSeen))}` : ''}</span></div>
@@ -8450,6 +8458,7 @@ function openStationProfile(name) {
   const sub = [abt && abt.deptId ? `ID ${abt.deptId}` : '', own.length ? `seit ${day(own[own.length - 1])}` : 'noch keine Dienste', own.length > 1 ? `zuletzt ${day(own[0])}` : ''].filter(Boolean).join(' · ');
   const chips = (arr, attr) => arr.map(([k, n]) => `<span${attr ? ` class="crew-link" role="button" ${attr}="${escHtml(k)}"` : ''}>${escHtml(k)} · ${n}×</span>`).join('');
   document.getElementById('colleague-title').textContent = 'Dienststelle';
+  setProfileEdit('station', title);
   box.innerHTML = `<div class="st-card" style="--h:${colleagueHue(title)}">
       <div class="st-map" aria-hidden="true"></div>
       <div class="st-card-body">
@@ -8523,6 +8532,7 @@ function openPlaceProfile(name) {
   const chips = (arr, attr) => arr.map(([k, n]) => `<span${attr ? ` class="crew-link" role="button" ${attr}="${escHtml(k)}"` : ''}>${escHtml(k)} · ${n}×</span>`).join('');
   const isLink = /^https?:\/\//i.test(name);
   document.getElementById('colleague-title').textContent = asTo.length >= asFrom.length ? 'Ziel' : 'Startort';
+  setProfileEdit('place', display);
   box.innerHTML = `<div class="st-card is-place" style="--h:${colleagueHue(display)}">
       <div class="st-map" aria-hidden="true"></div>
       <div class="st-card-body">
@@ -8564,14 +8574,180 @@ function openPlaceProfile(name) {
   openDialog('dialog-colleague');
   fillPlaceMap(box.querySelector('.st-card'), placeAddress(display) || (isLink ? name : display), null, homeGeoBias());
   const ab = box.querySelector('#pl-addr');
-  if (ab) ab.addEventListener('click', () => {
-    const cur = placeAddress(display);
-    const v = prompt(`Adresse für „${display}“ (für Karte und Route):`, cur);
-    if (v === null) return;
-    state.placeAddresses = state.placeAddresses || {};
-    if (v.trim()) state.placeAddresses[key] = v.trim(); else delete state.placeAddresses[key];
-    saveState(); openPlaceProfile(display);
+  if (ab) ab.addEventListener('click', () => openEntityEdit('place', display));
+}
+// ── Visitenkarten bearbeiten: Änderungen gelten im ganzen Tagebuch ──
+function setProfileEdit(kind, name) {
+  const b = document.getElementById('colleague-edit');
+  if (!b) return;
+  b.hidden = false;
+  b.onclick = () => openEntityEdit(kind, name);
+}
+const ENTITY_SETTINGS = { vehicle: ['fahrzeuge', 'Fahrzeuge & Icons'], station: ['dienststellen', 'Dienststellen'], place: ['orte', 'Orte & Ziele'] };
+/** Wie viele Einträge eine Umbenennung betrifft (für den Hinweis im Fenster). */
+function entityUsage(kind, name, since = '') {
+  const svcs = state.services.filter((x) => !since || (x.startAt || '').slice(0, 10) >= since);
+  if (kind === 'person') return svcs.filter((x) => (x.colleagues || []).some((c) => sameName(c, name))).length;
+  if (kind === 'vehicle') return svcs.filter((x) => sameName(x.vehicle, name) || (x.incidents || []).some((i) => (i.extraVehicles || []).some((v) => sameName(v, name)))).length;
+  if (kind === 'station') { const k = stationKey(name); return svcs.filter((x) => x.location && stationKey(x.location) === k).length; }
+  const k = placeKey(name); return svcs.reduce((n, x) => n + (x.incidents || []).filter((i) => placeKey(i.to) === k || placeKey(i.from) === k).length, 0);
+}
+/** Person umbenennen: Besatzungen, gespeicherte Tagesdienstpläne; künftige Portal-Importe übernehmen den neuen Namen. */
+function renameColleague(from, to, since = '') {
+  if (!from || !to || from === to) return 0;
+  const sw = (x) => (sameName(x, from) ? to : x);
+  const fixRows = (rows) => (rows || []).forEach((r) => { r.crew = (r.crew || []).map(sw); if (r.self) r.self = sw(r.self); });
+  let n = 0;
+  state.services.forEach((svc) => {
+    if (since && (svc.startAt || '').slice(0, 10) < since) return;
+    if (svc.tdp) fixRows(svc.tdp.rows);
+    const c = svc.colleagues || [];
+    if (!c.some((x) => sameName(x, from))) return;
+    const out = []; c.map(sw).forEach((v) => { if (!out.some((y) => sameName(y, v))) out.push(v); });
+    svc.colleagues = out; n++;
   });
+  Object.values(state.portalPlans || {}).forEach((p) => { if (!since || p.date >= since) fixRows(p.rows); });
+  state.nameAliases = state.nameAliases || {};
+  state.nameAliases[from.toLowerCase()] = to;
+  delete state.nameAliases[to.toLowerCase()];
+  return n;
+}
+/** Ort (Ziel/Start) umbenennen: Einsätze, Favoriten, hinterlegte Adresse. */
+function renamePlace(from, to) {
+  const k = placeKey(from), k2 = placeKey(to);
+  if (!k || !to || from === to) return 0;
+  let n = 0;
+  state.services.forEach((svc) => (svc.incidents || []).forEach((i) => {
+    let hit = false;
+    if (placeKey(i.to) === k) { i.to = to; hit = true; }
+    if (placeKey(i.from) === k) { i.from = to; hit = true; }
+    if (hit) n++;
+  }));
+  const pl = state.places || [];
+  if (pl.some((p) => placeKey(p) === k)) state.places = [...new Set(pl.map((p) => (placeKey(p) === k ? to : p)))];
+  const ad = state.placeAddresses = state.placeAddresses || {};
+  if (k !== k2 && ad[k]) { if (!ad[k2]) ad[k2] = ad[k]; delete ad[k]; }
+  return n;
+}
+function afterEntityEdit() {
+  saveState();
+  try { renderServiceList(); if (selectedServiceId) renderServiceDetail(); } catch (_) {}
+  try { renderVehiclesPopupContent(); } catch (_) {}
+  try { if (activeTab === 'einstellungen') { renderSettings(); if (settingsSub) renderSettingsPage(); } } catch (_) {}
+  if (activeTab === 'home') renderHome().catch(() => {});
+  if (activeTab === 'statistik') try { renderStats(); } catch (_) {}
+}
+/** Bearbeiten-Fenster einer Visitenkarte (Person, Fahrzeug, Dienststelle, Ort). */
+function openEntityEdit(kind, name) {
+  document.querySelectorAll('.ee-ov').forEach((x) => x.remove());
+  const abt = kind === 'station' ? findAbteilung({ location: name }) : null;
+  const title = kind === 'station' && abt ? abt.name : name;
+  const LBL = { person: ['👤', 'Person bearbeiten'], vehicle: ['🚑', 'Fahrzeug bearbeiten'], station: ['🏠', 'Dienststelle bearbeiten'], place: ['📍', 'Ort bearbeiten'] }[kind];
+  const set = ENTITY_SETTINGS[kind];
+  const aliases = kind === 'station' ? [...new Set(state.services.filter((x) => x.location && stationKey(x.location) === stationKey(title) && !sameName(x.location, title)).map((x) => x.location.trim()))] : [];
+  // Vorschläge für Fahrzeuge: „1823“ ↔ „RTW 1823“
+  const vSug = [];
+  if (kind === 'vehicle') {
+    const full = vehicleRenameSuggestions().find(([o]) => sameName(o, name));
+    if (full) vSug.push(full[1]);
+    const m = String(name).match(/^(\S+)\s+(\S*\d\S*)$/);
+    if (m) vSug.push(m[2]);
+  }
+  const scoped = kind === 'person' || kind === 'vehicle';
+  const ov = document.createElement('div');
+  ov.className = 'dialog-overlay lp-ov ee-ov'; ov.style.zIndex = '2300';
+  ov.innerHTML = `<div class="dialog-box lp-box ee-box">
+    <div class="lp-head"><span class="lp-ic">${LBL[0]}</span><div class="lp-head-t"><h3>${LBL[1]}</h3><span>${escHtml(title)}</span></div><button class="dialog-close lp-x" aria-label="Schließen">✕</button></div>
+    <div class="dialog-body lp-body">
+      <label class="ee-f"><span>Name</span><input type="text" id="ee-name" value="${escHtml(title)}" autocomplete="off" enterkeyhint="done"></label>
+      ${vSug.length ? `<div class="ee-sug">${vSug.map((v) => `<button type="button" class="hm-chip" data-ee-sug="${escHtml(v)}">→ ${escHtml(v)}</button>`).join('')}</div>` : ''}
+      ${kind === 'station' ? `<label class="ee-f"><span>Tagesdienstplan-ID</span><input type="text" id="ee-dept" inputmode="numeric" value="${escHtml(abt ? abt.deptId || '' : '')}" placeholder="Zahl am Ende der Tagesdienstplan-Adresse" autocomplete="off"></label>` : ''}
+      ${kind === 'station' || kind === 'place' ? `<label class="ee-f"><span>Adresse</span><input type="text" id="ee-addr" value="${escHtml(kind === 'station' ? (abt && abt.address) || '' : placeAddress(name))}" placeholder="Straße Nr, PLZ Ort – oder Google-Maps-Link" autocomplete="off" enterkeyhint="done"></label>` : ''}
+      ${aliases.length ? `<label class="pi-chg"><input type="checkbox" id="ee-alias"><span><b>Auch diese Schreibweisen umbenennen:</b> ${escHtml(aliases.join(', '))}</span></label>` : ''}
+      ${scoped ? `<div class="ee-scope"><span>Gilt für</span><div class="pm-seg"><button type="button" data-ee-scope="all" class="is-on">alle Einträge</button><button type="button" data-ee-scope="since">ab Datum</button></div><input type="date" id="ee-since" hidden value="${localDateStr(new Date())}"></div>` : ''}
+      <p class="cp-line" id="ee-info"></p>
+      <div class="ms-actions">
+        ${set ? `<button type="button" class="btn-ghost ee-set">${escHtml(set[1])} ›</button>` : ''}
+        <button type="button" class="btn-secondary" id="ee-cancel">Abbrechen</button>
+        <button type="button" class="btn-primary" id="ee-save">Speichern</button>
+      </div>
+    </div></div>`;
+  const $ = (q) => ov.querySelector(q);
+  const close = () => { ov.classList.add('closing'); setTimeout(() => ov.remove(), 200); };
+  $('.dialog-close').onclick = close; $('#ee-cancel').onclick = close;
+  ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
+  let scope = 'all';
+  const since = () => (scope === 'since' && $('#ee-since') && $('#ee-since').value) || '';
+  const info = () => {
+    const nn = toDisplayName($('#ee-name').value);
+    const ren = nn && nn !== title;
+    const n = entityUsage(kind, title, since());
+    const what = kind === 'place' ? `${n} ${n === 1 ? 'Einsatz' : 'Einsätze'}` : `${n} ${n === 1 ? 'Dienst' : 'Dienste'}`;
+    const exists = ren && kind !== 'station' && kind !== 'place' && entityUsage(kind, nn) > 0;
+    $('#ee-info').innerHTML = ren
+      ? `Umbenennen betrifft <b>${escHtml(what)}</b>${since() ? ` ab ${escHtml(parseLocalDt(since() + 'T12:00').toLocaleDateString('de-AT'))}` : ''}${exists ? ` · „${escHtml(nn)}“ gibt es schon – beide werden zusammengeführt` : ''}.${kind === 'person' ? ' Künftige Tagesdienstpläne aus dem Portal übernehmen den neuen Namen.' : ''}`
+      : `Kommt in ${escHtml(what)} vor.${kind === 'station' || kind === 'place' ? ' Adresse ändert Karte und Route.' : ''}`;
+  };
+  $('#ee-name').addEventListener('input', info);
+  ov.querySelectorAll('[data-ee-sug]').forEach((b) => b.addEventListener('click', () => { $('#ee-name').value = b.dataset.eeSug; info(); }));
+  ov.querySelectorAll('[data-ee-scope]').forEach((b) => b.addEventListener('click', () => {
+    scope = b.dataset.eeScope;
+    ov.querySelectorAll('[data-ee-scope]').forEach((x) => x.classList.toggle('is-on', x === b));
+    $('#ee-since').hidden = scope !== 'since'; info();
+  }));
+  if ($('#ee-since')) $('#ee-since').addEventListener('change', info);
+  const goSet = $('.ee-set');
+  if (goSet) goSet.onclick = () => { close(); closeDialog('dialog-colleague'); if (kind === 'station') _abtEditIdx = null; openSettingsSection(set[0]); };
+  $('#ee-save').onclick = () => {
+    const nn = toDisplayName($('#ee-name').value) || title;
+    const ren = nn !== title;
+    let msg = '', reopen = nn;
+    if (kind === 'person') {
+      if (!ren) { close(); return; }
+      const n = renameColleague(title, nn, since());
+      msg = `Umbenannt · ${n} ${n === 1 ? 'Dienst' : 'Dienste'} angepasst.`;
+    } else if (kind === 'vehicle') {
+      if (!ren) { close(); return; }
+      const n = renameVehicle(title, nn, since());
+      msg = `Umbenannt · ${n} ${n === 1 ? 'Dienst' : 'Dienste'} angepasst.`;
+    } else if (kind === 'place') {
+      let n = 0;
+      if (ren) n = renamePlace(title, nn);
+      const ad = state.placeAddresses = state.placeAddresses || {};
+      const v = $('#ee-addr').value.trim();
+      if (v) ad[placeKey(nn)] = v; else delete ad[placeKey(nn)];
+      msg = ren ? `Umbenannt · ${n} ${n === 1 ? 'Einsatz' : 'Einsätze'} angepasst.` : 'Gespeichert.';
+    } else {
+      const list = state.dienststellen = state.dienststellen || [];
+      const oldKey = stationKey(title);
+      const unify = !!($('#ee-alias') && $('#ee-alias').checked);
+      const affected = ren ? state.services.filter((x) => x.location && (sameName(x.location, title) || (unify && stationKey(x.location) === oldKey))) : [];
+      let entry = abt;
+      if (!entry) { entry = { name: title, deptId: '' }; list.push(entry); }
+      const dept = $('#ee-dept').value.trim(), addr = $('#ee-addr').value.trim();
+      const oldAddr = entry.address || '';
+      entry.deptId = dept;
+      if (addr) entry.address = addr; else delete entry.address;
+      // gleiche Dienststelle unter anderer Schreibweise (gleiche ID): Adresse mitziehen
+      if (dept && addr !== oldAddr) list.forEach((a) => { if (a !== entry && a.deptId === dept) { if (addr) a.address = addr; else delete a.address; } });
+      let keptOld = false;
+      if (ren) {
+        entry.name = nn;
+        affected.forEach((x) => { x.location = nn; });
+        // Portal liefert evtl. weiter den alten Namen: als Schreibweise mit gleicher ID behalten
+        const portalUses = Object.values(state.portalPlans || {}).some((pp) => sameName(pp.station, title)) || state.services.some((x) => x.tdp && sameName(x.tdp.station, title));
+        if (portalUses && !list.some((a) => sameName(a.name, title))) { list.push({ name: title, deptId: dept, ...(addr ? { address: addr } : {}) }); keptOld = true; }
+      }
+      msg = ren ? `Umbenannt · ${affected.length} ${affected.length === 1 ? 'Dienst' : 'Dienste'} angepasst${keptOld ? ' · alter Name bleibt als Schreibweise fürs Portal' : ''}.` : 'Gespeichert.';
+    }
+    close(); afterEntityEdit();
+    toast(msg, 'success', 2600);
+    const open = { person: openColleagueProfile, vehicle: openVehicleProfile, station: openStationProfile, place: openPlaceProfile }[kind];
+    if (document.getElementById('dialog-colleague').style.display === 'flex') open(reopen);
+  };
+  info();
+  document.body.appendChild(ov);
+  setTimeout(() => { const i = $('#ee-name'); if (i && !isMobile()) { i.focus(); i.select(); } }, 120);
 }
 /** Bezugspunkt für die Ortssuche: erste Dienststelle mit bekanntem Standort (Treffer in der Nähe bevorzugen). */
 function homeGeoBias() {
@@ -10832,10 +11008,12 @@ function portalBookmarkletCode() { return 'javascript:' + encodeURIComponent('('
 function cleanTdpDay(d) {
   if (!d || d.etb !== 'tdp' || !/^\d{4}-\d{2}-\d{2}$/.test(d.date || '') || !Array.isArray(d.rows)) return null;
   const t = (x) => toDisplayName(x).slice(0, 200);
+  const al = state.nameAliases || {};
+  const pn = (x) => { const v = t(x); return al[v.toLowerCase()] || v; }; // umbenannte Personen
   const hm = (x) => (/^\d{1,2}:\d{2}$/.test(x || '') ? x.padStart(5, '0') : '');
   return { station: t(d.station), date: d.date, title: t(d.title), at: Number(d.at) || Date.now(),
-    rows: d.rows.slice(0, 120).map((r) => ({ g: t(r.g), u: t(r.u), nr: t(r.nr), s: hm(r.s), e: hm(r.e), crew: (r.crew || []).map(t).filter(Boolean).slice(0, 20),
-      open: (r.open || []).map(t).filter(Boolean).slice(0, 20), self: r.self ? t(r.self) : '', loc: (r.loc || []).map(t).filter(Boolean).slice(0, 5), note: t(r.note) })) };
+    rows: d.rows.slice(0, 120).map((r) => ({ g: t(r.g), u: t(r.u), nr: t(r.nr), s: hm(r.s), e: hm(r.e), crew: (r.crew || []).map(pn).filter(Boolean).slice(0, 20),
+      open: (r.open || []).map(t).filter(Boolean).slice(0, 20), self: r.self ? pn(r.self) : '', loc: (r.loc || []).map(t).filter(Boolean).slice(0, 5), note: t(r.note) })) };
 }
 /** Text aus der Zwischenablage prüfen → ein Tag (ETB-TDP), mehrere Tage { multi, days, missing } (ETB-TDPS) oder null. */
 function parsePortalText(text) {
