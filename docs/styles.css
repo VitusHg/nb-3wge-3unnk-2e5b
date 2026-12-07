@@ -5029,3 +5029,53 @@ html.praes #btn-place-map { display: none !important; }
 .hl-seg { max-width: 520px; }
 .hl-seg button { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .inc-row-media { font-size: 13px; color: var(--text2); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ══ Einstellungen: ein Erscheinungsbild für alle Unterseiten ══════════════ */
+/* ⓘ immer rechts in der Abschnitts-Überschrift, ohne die Zeilenhöhe zu verändern */
+.set-group-header, #settings-sub .popup-col-title { min-height: 16px; }
+.set-group-header.has-info, #settings-sub .popup-col-title { display: flex; align-items: center; gap: 6px; }
+.set-group-header .set-info-btn, .popup-col-title .set-info-btn { margin: -3px 0 -3px auto; }
+.set-head-acts + .set-info-btn { margin-left: 4px; }
+.set-info-head { justify-content: flex-end; }
+/* Listen-Überschriften (Fahrzeuge, Stichwörter, Dienststellen) = normale Abschnitts-Überschriften */
+.setpage-host .popup-col-title { margin: 14px 16px -1px; line-height: 1.25; }
+.setpage-host .popup-col:first-child > .popup-col-title:first-child, .setpage-host .abt-popup > .popup-col-title:first-child { margin-top: 4px; }
+.set-head-acts { margin-left: auto; display: inline-flex; gap: 14px; }
+.set-head-act { border: 0; background: none; padding: 0; min-height: 0; font: inherit; font-size: 13px; text-transform: none; letter-spacing: 0; color: var(--accent); cursor: pointer; position: relative; }
+.set-head-act::before { content: ''; position: absolute; inset: -10px -6px; }
+.set-head-act:hover { text-decoration: underline; }
+/* Filterfelder wie die Suche auf der Einstellungs-Startseite */
+.setpage-host .settings-filter-input {
+  margin-top: 0 !important; height: 38px; box-sizing: border-box; border-radius: 11px !important; background-color: var(--card) !important;
+  padding: 0 12px 0 34px !important; background-position: 11px center !important;
+}
+/* eine Spalte, eine Breite – auch am großen Bildschirm */
+@media (min-width: 1240px) {
+  .setpage-host .popup-two-col { flex-direction: column !important; }
+  .set-cols { grid-template-columns: minmax(0, 1fr); }
+}
+#settings-sub > .set-cols { max-width: 760px; }
+/* Sprungleiste = Segment-Steuerung (nur bei mehreren Abschnitten) */
+.setpage-jump { display: flex; gap: 2px; padding: 2px; margin: 0 0 12px; border-radius: 9px; background: linear-gradient(var(--fill), var(--fill)) var(--bg); box-shadow: 0 0 0 6px var(--bg); }
+.setpage-jump[hidden] { display: none; }
+.setpage-jump-btn { flex: 1; min-height: 30px; padding: 5px 8px; border-radius: 7px; background: none; font-size: 14px; font-weight: 600; color: var(--text); }
+.setpage-jump-btn:hover { background: var(--card); }
+@media (max-width: 700px) { .setpage-jump { box-shadow: 0 -6px 0 6px var(--bg); } }
+/* Ganze-Zeile-Knöpfe in Gruppen sehen aus wie Aktionszeilen */
+#settings-sub .set-group .set-row > .btn-secondary[style*="flex:1"],
+#settings-sub .set-group .set-row > .btn-primary[style*="flex:1"] {
+  background: none !important; border: 0 !important; box-shadow: none; padding: 4px 0; min-height: 0; margin: 0;
+  text-align: left; font-size: 16px; font-weight: 400; color: var(--accent);
+}
+#settings-sub .set-group .set-row > .pd-all-del[style*="flex:1"] { color: var(--danger); }
+#settings-sub .wf-up-row .wf-up { color: var(--accent); font-size: 16px; }
+/* Startseite-Module: gleiche Schriftgrößen wie alle Zeilen */
+.hl-txt b { font-size: 16px; font-weight: 400; }
+.hl-txt small { font-size: 13px; margin-top: 1px; }
+@media (min-width: 900px) {
+  /* Überschriften/Hinweise haben seitlich 16 px Abstand – sonst ragen sie (samt ⓘ) über die Karten hinaus */
+  #settings-sub > .set-group-header, #settings-sub > .set-group-footer, #settings-sub > .set-search-empty { max-width: calc(760px - 32px); }
+}
+.setpage-host .popup-two-col { align-items: stretch !important; }
+.setpage-host .popup-col { width: 100%; box-sizing: border-box; }
+.setpage-host .kw-legend { display: block; } .setpage-host .kw-legend .kw-dot { display: inline-block; vertical-align: -1px; margin: 0 3px 0 0; }

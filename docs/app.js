@@ -5754,7 +5754,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 204;
+const APP_VERSION = 205;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',
@@ -5854,16 +5854,10 @@ function renderSettings() {
 
     <div class="set-group-header">Ansicht</div>
     <div class="set-group">
-      ${setRow({ icon: 'brush', color: 'indigo', title: 'Darstellung', value: themeLabel(currentTheme()) + (liteOn() ? ' · Leicht' : ''), push: 'darstellung', kw: 'design hell dunkel theme leicht-modus statistik farbe' })}
+      ${setRow({ icon: 'brush', color: 'indigo', title: 'Darstellung', value: themeLabel(currentTheme()) + (liteOn() ? ' · Leicht' : ''), push: 'darstellung', kw: 'design hell dunkel theme leicht-modus statistik farbe präsentation vorführen ausblenden' })}
       ${setRow({ icon: 'home', color: 'orange', title: 'Startseite', value: `${homeLayout().filter((m) => m.on).length} Module`, push: 'startseite', kw: 'module reihenfolge wetter stories' })}
       ${setRow({ icon: 'hand', color: 'teal', title: 'Bedienung', value: launch, push: 'bedienung', kw: 'beim öffnen start links safari kurzbefehle verknüpfung' })}
-      <label class="set-row set-row-switch has-icon" data-kw="präsentation vorführen ausblenden zeiten transport">
-        <span class="sq-icon sq-gray">${SET_ICONS.eye}</span>
-        <span class="set-row-text"><span class="set-row-title">Präsentationsmodus</span>${PRAES ? '<span class="set-row-sub">Zeiten &amp; Transport ausgeblendet</span>' : ''}</span>
-        <input type="checkbox" class="set-switch" id="set-praes" ${PRAES ? 'checked' : ''}>
-      </label>
     </div>
-    <p class="set-group-footer">Der Präsentationsmodus blendet Einsatzzeiten und Transport (Start, Ziel, Fernfahrt) überall aus – beim Erfassen, im Tagebuch, in der Statistik und in den Stories. Nur ausgeblendet, nicht gelöscht: Sicherung und Sync enthalten weiter alles. Gilt nur auf diesem Gerät.</p>
 
     <div class="set-group-header">Dienstplan</div>
     <div class="set-group">
@@ -5895,11 +5889,6 @@ function renderSettings() {
     <p class="set-search-empty" hidden>Nichts gefunden.</p>`;
   wireSettingsSearch(container);
   settingsInfoize(container);
-  container.querySelector('#set-praes').addEventListener('change', (e) => {
-    setPraes(e.target.checked);
-    renderSettings(); renderServiceList(); renderServiceDetail(); renderStats(); renderHome().catch(() => {});
-    toast(e.target.checked ? 'Präsentationsmodus an – Zeiten und Transport ausgeblendet.' : 'Präsentationsmodus aus.', 'success', 2200);
-  });
 
   container.querySelectorAll('[data-push]').forEach((btn) => {
     btn.addEventListener('click', () => openSettingsPage(btn.dataset.push));
@@ -5940,17 +5929,31 @@ function settingsInfoize(root) {
     f.dataset.info = '1';
     if (f.textContent.trim().length <= 80) return;
     f.classList.add('set-note');
-    const btn = document.createElement('button');
-    btn.type = 'button'; btn.className = 'set-info-btn'; btn.setAttribute('aria-label', 'Hinweis anzeigen'); btn.setAttribute('aria-expanded', 'false'); btn.textContent = 'i';
-    btn.addEventListener('click', () => { const open = !f.classList.contains('is-open'); f.classList.toggle('is-open', open); btn.classList.toggle('is-open', open); btn.setAttribute('aria-expanded', String(open)); });
-    // Platz: rechts an der Überschrift der Gruppe – sonst rechts unter der Gruppe
+    // Platz: immer rechts an der Überschrift des Abschnitts. Hat sie schon ein ⓘ, öffnet dieses alle Hinweise des Abschnitts.
     let head = null;
-    for (let n = f.previousElementSibling; n; n = n.previousElementSibling) {
-      if (n.classList.contains('set-group-header')) { head = n; break; }
-      if (n.classList.contains('set-group-footer') || n.classList.contains('set-page-title')) break;
+    // rückwärts suchen – auch aus verschachtelten Blöcken heraus (z. B. Briefkasten, Listen-Seiten)
+    for (let cur = f; cur && cur !== root;) {
+      let n = cur.previousElementSibling;
+      while (!n && cur.parentElement && cur.parentElement !== root) { cur = cur.parentElement; n = cur.previousElementSibling; }
+      if (!n) break;
+      if (n.classList.contains('set-group-header') || n.classList.contains('popup-col-title')) { head = n; break; }
+      if (n.classList.contains('set-page-title')) break;
+      cur = n;
     }
-    if (head && !head.querySelector('.set-info-btn')) { head.classList.add('has-info'); head.appendChild(btn); }
-    else { const w = document.createElement('div'); w.className = 'set-info-line'; w.appendChild(btn); f.before(w); }
+    let btn = head && head.querySelector(':scope > .set-info-btn');
+    if (!btn) {
+      btn = document.createElement('button');
+      btn.type = 'button'; btn.className = 'set-info-btn'; btn.setAttribute('aria-label', 'Hinweis anzeigen'); btn.setAttribute('aria-expanded', 'false'); btn.textContent = 'i';
+      btn._notes = [];
+      btn.addEventListener('click', () => {
+        const open = !btn.classList.contains('is-open');
+        btn._notes.forEach((n) => n.classList.toggle('is-open', open));
+        btn.classList.toggle('is-open', open); btn.setAttribute('aria-expanded', String(open));
+      });
+      if (head) { head.classList.add('has-info'); head.appendChild(btn); }
+      else { const w = document.createElement('div'); w.className = 'set-group-header has-info set-info-head'; w.appendChild(btn); f.parentElement.insertBefore(w, f.parentElement.firstElementChild && f.parentElement.firstElementChild.classList.contains('set-page-title') ? f.parentElement.firstElementChild.nextSibling : f.parentElement.firstChild); }
+    }
+    btn._notes.push(f);
   });
 }
 let settingsInfoObs = null;
@@ -6027,26 +6030,11 @@ function buildSetpageJump(el) {
   const nav = el.querySelector('.setpage-jump');
   if (!nav) return;
   const host = el.querySelector('.setpage-host');
-  const titles = [...host.querySelectorAll('.popup-col-title')];
+  const titles = [...host.querySelectorAll('.popup-col-title')].filter((h) => !h.closest('#abt-suggest'));
   const label = (h) => (h.firstChild && h.firstChild.textContent || h.textContent).trim().replace(/^Fahrzeugkategorien$/, 'Kategorien').replace(/^Einsatzstichwörter$/, 'Stichwörter').replace(/^PZC-Codes$/, 'PZC');
-  const multi = titles.length > 1;
-  const cols = multi ? titles.map((h) => h.closest('.popup-col') || host) : [host];
-  const acts = [];
-  const groups = cols.map((col, i) => {
-    const name = multi ? label(titles[i]) : '';
-    const addInp = col.querySelector('.settings-add-row input');
-    const addBtn = col.querySelector('#btn-add-vehicle-cat');
-    const filter = col.querySelector('.settings-filter-input');
-    const btns = [];
-    if (multi) { acts.push(() => setpageScrollTo(nav, titles[i])); btns.push(`<button type="button" class="setpage-jump-btn" data-j="${acts.length - 1}">${escHtml(name)}</button>`); }
-    if (addInp || addBtn) { acts.push(() => { if (addBtn && !addInp) { addBtn.click(); return; } addInp.focus({ preventScroll: true }); setpageScrollTo(nav, addInp, true); }); btns.push(`<button type="button" class="setpage-jump-btn is-tool" data-j="${acts.length - 1}" aria-label="${escHtml((name || 'Neu') + ' anlegen')}" title="Anlegen">＋${multi ? '' : ' Anlegen'}</button>`); }
-    if (filter) { acts.push(() => { filter.focus({ preventScroll: true }); setpageScrollTo(nav, filter, true); }); btns.push(`<button type="button" class="setpage-jump-btn is-tool" data-j="${acts.length - 1}" aria-label="${escHtml((name || 'Liste') + ' durchsuchen')}" title="Suchen">🔍${multi ? '' : ' Suchen'}</button>`); }
-    return btns.length ? `<span class="setpage-jump-group">${btns.join('')}</span>` : '';
-  });
-  nav.innerHTML = groups.join('');
-  nav.hidden = !acts.length;
-  const items = acts.map((go) => ({ go }));
-  nav.querySelectorAll('[data-j]').forEach((b) => b.addEventListener('click', () => items[+b.dataset.j].go()));
+  nav.hidden = titles.length < 2;
+  nav.innerHTML = titles.map((h, i) => `<button type="button" class="setpage-jump-btn" data-j="${i}">${escHtml(label(h))}</button>`).join('');
+  nav.querySelectorAll('[data-j]').forEach((b) => b.addEventListener('click', () => setpageScrollTo(nav, titles[+b.dataset.j])));
 }
 const settingsPageShown = (page) => activeTab === 'einstellungen' && settingsSub === page;
 /** Einstellungsseite öffnen – auch von außerhalb der Einstellungen. */
@@ -6298,6 +6286,10 @@ function settingsPageDarstellung(el, title) {
         <span class="set-row-text"><span class="set-row-title">Leicht-Modus</span><span class="set-row-sub">Schlanke Ansicht für kleine Displays und Tasten-Handys</span></span>
         <input type="checkbox" class="set-switch" id="set-compact" ${liteOn() ? 'checked' : ''}>
       </label>
+      <label class="set-row set-row-switch">
+        <span class="set-row-text"><span class="set-row-title">Präsentationsmodus</span></span>
+        <input type="checkbox" class="set-switch" id="set-praes" ${PRAES ? 'checked' : ''}>
+      </label>
     </div>
     <p class="set-group-footer">Gilt nur auf diesem Gerät – iPhone und Computer bleiben, wie sie sind.</p>
     <div class="set-group-header lite-hide">Statistik</div>
@@ -6305,6 +6297,10 @@ function settingsPageDarstellung(el, title) {
       ${choice('stats-choice', 'dynamic', 'Dynamisch', statsStyle() === 'dynamic')}
       ${choice('stats-choice', 'classic', 'Klassisch', statsStyle() === 'classic')}
     </div>`;
+  el.querySelector('#set-praes').addEventListener('change', (e) => {
+    setPraes(e.target.checked);
+    renderSettings(); renderServiceList(); renderServiceDetail(); renderStats(); renderHome().catch(() => {});
+  });
   el.querySelector('#set-compact').addEventListener('change', (e) => { applyLite(e.target.checked); renderSettings(); renderStats(); renderHome().catch(() => {}); updateNavBar(); });
   el.querySelectorAll('[data-stats-choice]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -6354,8 +6350,6 @@ function settingsPageDateien(el, title) {
   const render = (files, err) => {
     const cache = wfCache();
     el.innerHTML = `${title}
-      <p class="set-group-footer" style="margin-top:0">Formular-Vorlagen und Dokumente liegen auf deinem eigenen Worker (geschützt mit deinem Zugangsschlüssel) – nicht im öffentlichen Code der App. Vorlagen werden zusätzlich auf diesem Gerät zwischengespeichert, damit Drucken auch offline geht.</p>
-      ${!dpConfigured() ? '<div class="set-group"><div class="set-row"><span class="set-row-text set-row-sub">Zuerst unter Einstellungen → Dienstplan den Worker verbinden.</span></div></div>' : ''}
       ${err ? `<p class="pi-msg">${escHtml(err)}</p>` : ''}
       <div class="set-group-header">Auf dem Worker${files ? ` <span class="popup-col-count">${files.length}</span>` : ''}</div>
       <div class="set-group">
@@ -6364,11 +6358,12 @@ function settingsPageDateien(el, title) {
             <span class="wf-ic">${icon(f.type)}</span>
             <div class="pd-info"><b>${escHtml(f.name)}</b><small>${escHtml(WF_KNOWN[f.name] || f.type)} · ${fmtSize(f.size)} · ${escHtml(new Date(f.at).toLocaleDateString('de-AT'))}${cache[f.name] ? ' · auf dem Gerät' : ''}</small></div>
             <div class="pd-btns"><button type="button" class="btn-ghost pd-btn" data-wf-open="${escHtml(f.name)}">Öffnen</button><button type="button" class="btn-ghost pd-btn is-del" data-wf-del="${escHtml(f.name)}">Löschen</button></div></div>`).join('')
-          : '<div class="set-row"><span class="set-row-text set-row-sub">Noch keine Dateien.</span></div>'}
-        <div class="set-row"><label class="btn-primary wf-up" style="flex:1;text-align:center;cursor:pointer">Dateien hochladen<input type="file" id="wf-input" multiple hidden accept=".html,.htm,.json,.pdf,.png,.jpg,.jpeg,.gif,.webp,.svg,.xlsx,.xls,.txt,.csv"></label></div>
+          : `<div class="set-row"><span class="set-row-text set-row-sub">${dpConfigured() ? 'Noch keine Dateien.' : 'Zuerst unter Einstellungen → Dienstplan den Worker verbinden.'}</span></div>`}
+        <div class="set-row set-action wf-up-row"><label class="wf-up set-row-title" style="flex:1;cursor:pointer">Dateien hochladen …<input type="file" id="wf-input" multiple hidden accept=".html,.htm,.json,.pdf,.png,.jpg,.jpeg,.gif,.webp,.svg,.xlsx,.xls,.txt,.csv"></label></div>
       </div>
+      <p class="set-group-footer">Formular-Vorlagen und Dokumente liegen auf deinem eigenen Worker (geschützt mit deinem Zugangsschlüssel) – nicht im öffentlichen Code der App. Vorlagen werden zusätzlich auf diesem Gerät zwischengespeichert, damit Drucken auch offline geht.</p>
       <p class="set-group-footer">Feste Namen für die App: ${Object.entries(WF_KNOWN).map(([n, l]) => `<b>${n}</b> (${l})`).join(', ')}. Andere Dateien (z. B. Original-PDFs, Infoblatt) kannst du hier ablegen und öffnen. Max. 5 MB pro Datei.</p>
-      <div class="set-group"><div class="set-row"><button type="button" class="btn-secondary" id="wf-refresh" style="flex:1">Vorlagen auf diesem Gerät aktualisieren</button></div></div>`;
+      <div class="set-group"><button type="button" class="set-row set-action" id="wf-refresh"><span class="set-row-text set-row-title">Vorlagen auf diesem Gerät aktualisieren</span></button></div>`;
     const inp = el.querySelector('#wf-input');
     inp.addEventListener('change', async () => {
       const list = [...(inp.files || [])];
@@ -6421,8 +6416,8 @@ function settingsPageStartseite(el, title) {
       <label class="hl-tog"><input type="checkbox" data-hl-on="${i}"${m.on ? ' checked' : ''}><span class="hl-txt"><b>${escHtml(meta[m.id].label)}</b>${meta[m.id].sub ? `<small>${escHtml(meta[m.id].sub)}</small>` : ''}</span></label>
       <span class="hl-move"><button type="button" class="btn-ghost" data-hl-up="${i}" aria-label="Nach oben"${i ? '' : ' disabled'}>↑</button><button type="button" class="btn-ghost" data-hl-down="${i}" aria-label="Nach unten"${i < L.length - 1 ? '' : ' disabled'}>↓</button></span></div>`).join('')}</div>
     <p class="set-group-footer">Module ohne Inhalt (z. B. keine offenen Punkte) werden auf der Startseite automatisch ausgeblendet. Die Auswahl wird mit deinen Einstellungen synchronisiert.</p>
-    <div class="set-group"><div class="set-row"><button type="button" class="btn-secondary" id="hl-reset" style="flex:1">Standard wiederherstellen</button></div></div>
-    <p class="set-group-footer">„Wetter zur Schicht“ fragt Open-Meteo mit den ungefähren Koordinaten der Dienststelle ab – sonst nichts.</p>`;
+    <p class="set-group-footer">„Wetter zur Schicht“ fragt Open-Meteo mit den ungefähren Koordinaten der Dienststelle ab – sonst nichts.</p>
+    <div class="set-group"><button type="button" class="set-row set-action" id="hl-reset"><span class="set-row-text set-row-title">Standard wiederherstellen</span></button></div>`;
   const redo = (l) => { saveHomeLayout(l); const sc = el.closest('#settings-sub') || el; const y = sc.scrollTop; renderSettingsPage(); requestAnimationFrame(() => { sc.scrollTop = y; }); };
   el.querySelectorAll('[data-hl-on]').forEach((c) => c.addEventListener('change', () => { const l = homeLayout(); l[+c.dataset.hlOn].on = c.checked; redo(l); }));
   el.querySelectorAll('[data-hl-up]').forEach((b) => b.addEventListener('click', () => { const l = homeLayout(), i = +b.dataset.hlUp; [l[i - 1], l[i]] = [l[i], l[i - 1]]; redo(l); }));
@@ -6432,6 +6427,7 @@ function settingsPageStartseite(el, title) {
 function settingsPagePortal(el, title) {
   const code = portalBookmarkletCode();
   el.innerHTML = `${title}
+    <div class="set-group-header">Tagesdienstplan einfügen</div>
     <div class="set-group">
       <button type="button" class="set-row set-action" id="pi-paste"><span class="set-row-text set-row-title">📋 Aus Portal einfügen</span></button>
     </div>
@@ -6535,6 +6531,7 @@ function settingsPageDienstplan(el, title) {
     </div>
     <p class="set-group-footer">Wird nicht mehr gebraucht – der Dienstplan kommt über den Worker.</p>` : ''}
 
+    <div class="set-group-header">Verknüpfung</div>
     <div class="set-group">
       ${setRow({ icon: 'building', color: 'blue', title: 'Dienststellen', value: abtRowValue(), id: 'btn-dp-open-abt' })}
     </div>
@@ -6705,7 +6702,7 @@ function settingsPageOrte(el, title) {
       <button type="button" role="radio" aria-checked="${mode === 'freq'}" data-place-sort="freq">Häufigkeit</button>
       <button type="button" role="radio" aria-checked="${mode === 'alpha'}" data-place-sort="alpha">A–Z</button>
     </div>
-    <div class="set-group-header">⭐ Favoriten <span class="popup-col-count">${places.length}</span></div>
+    <div class="set-group-header">Favoriten <span class="popup-col-count">${places.length}</span></div>
     <div class="set-group">
       ${places.length ? favOrder.map((i) => [places[i], i]).map(([p, i]) => `<div class="set-row place-row"><button type="button" class="place-star is-on" data-unfav="${i}" aria-label="${escHtml(p)} aus Favoriten entfernen" title="Aus Favoriten entfernen">★</button><div class="place-fields"><input type="text" class="place-edit" data-i="${i}" value="${escHtml(p)}" autocomplete="off" enterkeyhint="done" aria-label="Favorit bearbeiten">${addrInput(p, `data-addr="${escHtml(p)}"`)}</div>${count(p) ? `<span class="place-n">${count(p)}×</span>` : ''}</div>`).join('') : '<div class="set-row"><span class="set-row-text set-row-sub">Noch keine Favoriten – unten bei „Alle Orte“ den ☆ antippen oder hier ein Kürzel anlegen, z. B. „KH Oberwart ZAE“.</span></div>'}
       <div class="set-row place-add-row"><input type="text" id="place-new" placeholder="Neuer Favorit" autocomplete="off" enterkeyhint="done"><button type="button" class="btn-secondary" id="btn-place-add">Hinzufügen</button></div>
@@ -6792,6 +6789,7 @@ function settingsPageUeber(el, title) {
       <h3>Einsatztagebuch</h3>
       <p>Version ${APP_VERSION} · ${APP_VERSION_DATE}</p>
     </div>
+    <div class="set-group-header">App</div>
     <div class="set-group">
       <div class="set-row"><span class="set-row-text set-row-title">Version</span><span class="set-row-value">${APP_VERSION}</span></div>
       <div class="set-row"><span class="set-row-text set-row-title">Stand</span><span class="set-row-value">${APP_VERSION_DATE}</span></div>
@@ -6800,6 +6798,7 @@ function settingsPageUeber(el, title) {
       <button type="button" class="set-row set-action" id="btn-app-update"><span class="set-row-text set-row-title">Nach Update suchen</span></button>
     </div>
     <p class="set-group-footer">Lädt die App-Dateien frisch vom Server. Deine Daten, Einstellungen und Mitteilungen bleiben erhalten.</p>
+    <div class="set-group-header">Dieses Gerät</div>
     <div class="set-group">
       <div class="set-row"><span class="set-row-text set-row-title">Als App installiert</span><span class="set-row-value">${standalone ? 'Ja' : 'Nein'}</span></div>
       <div class="set-row"><span class="set-row-text set-row-title">Dauerhafter Speicher</span><span class="set-row-value" id="about-persist">…</span></div>
@@ -6972,10 +6971,7 @@ function renderVehiclesPopupContent() {
   const cats = state.vehicleCategories || [];
   const vehicles = allVehicleNames();
   popup.querySelector('.veh-popup-left').innerHTML = `
-    <h4 class="popup-col-title">Fahrzeugkategorien <span class="popup-col-count">${cats.length}</span></h4>
-    <div class="settings-row codes-popup-import-row">
-      <button id="btn-add-vehicle-cat" class="btn-secondary">+ Neue Kategorie</button>
-    </div>
+    <h4 class="popup-col-title">Fahrzeugkategorien <span class="popup-col-count">${cats.length}</span><span class="set-head-acts"><button type="button" id="btn-add-vehicle-cat" class="set-head-act">＋ Neu</button></span></h4>
     <div class="icon-cache-row" id="icon-cache-row"></div>
     <input type="search" id="vcat-filter" class="settings-filter-input" placeholder="Kategorien filtern…" value="${escHtml(_vcatFilter)}" style="margin-top:6px">
     <div class="settings-code-list" id="vehicle-cat-list" style="margin-top:4px"></div>`;
@@ -7223,11 +7219,7 @@ function renderAbteilungenPopup() {
   const list = state.dienststellen || [];
   const editing = _abtEditIdx !== null ? list[_abtEditIdx] : null;
   body.innerHTML = `
-    <h4 class="popup-col-title">Dienststellen <span class="popup-col-count">${list.length}</span></h4>
-    <div class="settings-row codes-popup-import-row">
-      <button id="btn-import-abt" class="btn-secondary">JSON importieren</button>
-      ${list.length ? '<button id="btn-export-abt" class="btn-secondary">Exportieren</button>' : ''}
-    </div>
+    <h4 class="popup-col-title">Dienststellen <span class="popup-col-count">${list.length}</span><span class="set-head-acts"><button type="button" id="btn-import-abt" class="set-head-act">Import</button>${list.length ? '<button type="button" id="btn-export-abt" class="set-head-act">Export</button>' : ''}</span></h4>
     <input type="file" id="file-abt-json" accept=".json,application/json,text/json,text/plain,.txt" hidden>
     <div class="settings-add-row">
       <input type="text" id="new-abt-name" class="settings-pzc-diag-input" placeholder="Name, z. B. MINA" value="${escHtml(editing ? editing.name : '')}" autocomplete="off">
@@ -7239,7 +7231,7 @@ function renderAbteilungenPopup() {
     <input type="search" id="abt-filter" class="settings-filter-input" placeholder="Dienststellen filtern…" value="${escHtml(_abtFilter)}" style="margin-top:6px">
     <div class="settings-code-list" id="abt-list" style="margin-top:4px"></div>
     <div id="abt-suggest"></div>
-    <p class="settings-hint" style="margin-top:6px">Die ID ist die Zahl am Ende der Tagesdienstplan-Adresse. Mit Standort erscheinen auf Start beim aktuellen bzw. nächsten Dienst Knöpfe für Google Maps und BusBahnBim. Name antippen öffnet das Profil, die übrige Zeile zum Bearbeiten. Mehrere Schreibweisen (z. B. „MINA RKZ“, „MINA West“) dürfen dieselbe ID haben. Import: Liste <code>[{ "name", "deptId" }]</code> oder <code>{ "dienststellen": […] }</code>.</p>`;
+    <p class="set-group-footer">Die ID ist die Zahl am Ende der Tagesdienstplan-Adresse. Mit Standort erscheinen auf Start beim aktuellen bzw. nächsten Dienst Knöpfe für Google Maps und BusBahnBim. Name antippen öffnet das Profil, die übrige Zeile zum Bearbeiten. Mehrere Schreibweisen (z. B. „MINA RKZ“, „MINA West“) dürfen dieselbe ID haben. Import: Liste <code>[{ "name", "deptId" }]</code> oder <code>{ "dienststellen": […] }</code>.</p>`;
 
   const refreshList = () => {
     const el = body.querySelector('#abt-list');
@@ -7269,7 +7261,7 @@ function renderAbteilungenPopup() {
   const renderSuggest = () => {
     const box = body.querySelector('#abt-suggest');
     const sug = abteilungSuggestions();
-    box.innerHTML = sug.length ? `<h4 class="popup-col-title" style="margin-top:14px">Vorschläge <span class="popup-col-count">${sug.length}</span></h4>
+    box.innerHTML = sug.length ? `<h4 class="popup-col-title">Vorschläge <span class="popup-col-count">${sug.length}</span></h4>
       <div class="settings-code-list">${sug.map((x) => `<div class="code-item abt-sug">
         <span class="code-item-text">${escHtml(x.name)}<small class="abt-addr">${x.n}× ${x.src}</small></span>
         <button type="button" class="btn-secondary abt-sug-add" data-sug="${escHtml(x.name)}">Anlegen</button>
@@ -7413,11 +7405,7 @@ function renderCodesPopupContent() {
 
   // Left: Alarmcodes/Stichwörter
   popup.querySelector('.codes-popup-left').innerHTML = `
-    <h4 class="popup-col-title">Einsatzstichwörter <span class="popup-col-count">${alarm.length}</span></h4>
-    <div class="settings-row codes-popup-import-row">
-      <button id="btn-import-alarm" class="btn-secondary">JSON importieren</button>
-      ${alarm.length ? `<button id="btn-export-alarm" class="btn-secondary">Exportieren</button>` : ''}
-    </div>
+    <h4 class="popup-col-title">Einsatzstichwörter <span class="popup-col-count">${alarm.length}</span><span class="set-head-acts"><button type="button" id="btn-import-alarm" class="set-head-act">Import</button>${alarm.length ? '<button type="button" id="btn-export-alarm" class="set-head-act">Export</button>' : ''}</span></h4>
     <input type="file" id="file-alarm-json" accept=".json,application/json,text/json,text/plain,.txt" style="display:none">
     <div class="settings-add-row">
       <input type="text" id="new-alarm-code" class="settings-code-input" placeholder="Neues Stichwort, z. B. Atemnot">
@@ -7429,11 +7417,7 @@ function renderCodesPopupContent() {
 
   // Right: PZC
   popup.querySelector('.codes-popup-right').innerHTML = `
-    <h4 class="popup-col-title">PZC-Codes <span class="popup-col-count">${pzc.length}</span></h4>
-    <div class="settings-row codes-popup-import-row">
-      <button id="btn-import-pzc" class="btn-secondary">JSON importieren</button>
-      ${pzc.length ? `<button id="btn-export-pzc" class="btn-secondary">Exportieren</button>` : ''}
-    </div>
+    <h4 class="popup-col-title">PZC-Codes <span class="popup-col-count">${pzc.length}</span><span class="set-head-acts"><button type="button" id="btn-import-pzc" class="set-head-act">Import</button>${pzc.length ? '<button type="button" id="btn-export-pzc" class="set-head-act">Export</button>' : ''}</span></h4>
     <input type="file" id="file-pzc-json" accept=".json,application/json,text/json,text/plain,.txt" style="display:none">
     <div class="settings-add-row">
       <input type="text" id="new-pzc-code" class="settings-pzc-code-input" placeholder="Code" maxlength="5">
@@ -14114,7 +14098,7 @@ setInterval(() => { if (document.querySelector('.pr-bar.is-box')) return; boxPol
 
 /** Einstellungen → Tagesdienstplan: Abschnitt „Briefkasten“ (lädt den Stand vom Worker nach). */
 function boxSettingsHtml() {
-  return `<div class="set-group-header">📬 Portal-Briefkasten (direkt senden)</div><div id="box-sec"><div class="set-group"><div class="set-row"><span class="set-row-text set-row-sub">${syncOn() ? 'Lade …' : ''}</span></div></div></div>`;
+  return `<div class="set-group-header">Briefkasten (direkt senden)</div><div id="box-sec"><div class="set-group"><div class="set-row"><span class="set-row-text set-row-sub">${syncOn() ? 'Lade …' : ''}</span></div></div></div>`;
 }
 async function boxSettingsFill(el) {
   const sec = el.querySelector('#box-sec');
