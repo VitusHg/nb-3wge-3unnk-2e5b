@@ -1897,10 +1897,10 @@ const SHARE_THEMES = {
 };
 const SHARE_FIELDS = [
   ['icon', 'Fahrzeug-Icon'], ['date', 'Datum'], ['station', 'Fahrzeug & Dienststelle'], ['lights', 'Blaulicht'], ['star', 'Highlight-Stern'],
-  ['media', 'Medien & Presse'], ['times', 'Zeiten & Dauer', 'praes'], ['route', 'Start → Ziel', 'praes'], ['crew', 'Besatzung'],
+  ['extra', 'Weitere Einsatzmittel'], ['media', 'Medien & Presse'], ['times', 'Zeiten & Dauer', 'praes'], ['route', 'Start → Ziel', 'praes'], ['crew', 'Besatzung'],
   ['kpi', 'Einsatzart & Statistik'], ['patient', 'Patient (NACA, Alter, PZC)', 'sens'], ['note', 'Notiz', 'sens'],
 ];
-const SHARE_DEFAULT = { fmt: 'post', theme: 'auto', icon: true, date: true, station: true, lights: true, star: true, media: true, times: false, route: false, crew: false, kpi: false, patient: false, note: false };
+const SHARE_DEFAULT = { fmt: 'post', theme: 'auto', icon: true, date: true, station: true, lights: true, star: true, extra: true, media: true, times: false, route: false, crew: false, kpi: false, patient: false, note: false };
 function shareOpts() { let o = {}; try { o = JSON.parse(lsGet(SHARE_KEY) || '{}') || {}; } catch (_) { /* Standard */ } return { ...SHARE_DEFAULT, ...o }; }
 
 const shareIconCache = new Map();
@@ -1924,8 +1924,8 @@ function shareIconImage(src) {
   return job;
 }
 
-/** Bild zeichnen. icon: vorab geladenes Bild oder null. */
-function incShareCanvas(svc, inc, o, icon) {
+/** Bild zeichnen. icon: vorab geladenes Bild oder null; extraIcons: Map Fahrzeugname → Bild. */
+function incShareCanvas(svc, inc, o, icon, extraIcons = new Map()) {
   const [, W, H] = SHARE_FORMATS[o.fmt] || SHARE_FORMATS.post;
   const c = document.createElement('canvas'); c.width = W; c.height = H;
   const g = c.getContext('2d');
@@ -1991,7 +1991,6 @@ function incShareCanvas(svc, inc, o, icon) {
   if (o.kpi) {
     if (inc.einsatzart) chips.push(EINSATZART_MAP.get(String(inc.einsatzart)) || 'EA ' + inc.einsatzart);
     if (inc.statKz) chips.push(STATKZ_MAP.get(String(inc.statKz)) || 'KZ ' + inc.statKz);
-    if ((inc.extraVehicles || []).length) chips.push(`+${inc.extraVehicles.length} Einsatzmittel`);
   }
   if (o.patient) {
     if (inc.naca !== null && inc.naca !== undefined && inc.naca !== '') chips.push('NACA ' + inc.naca);
@@ -2007,6 +2006,35 @@ function incShareCanvas(svc, inc, o, icon) {
       const yy = y + ri * 76 * k; g.fillStyle = ch.startsWith('★') ? 'rgba(255,190,40,.42)' : chipBg; rr(x, yy, w, 62 * k, 31 * k); g.fill();
       font('600', 34 * k); g.fillStyle = fg; g.textBaseline = 'middle'; g.fillText(ch, x + 24 * k, yy + 32 * k); g.textBaseline = 'alphabetic'; x += w + 14 * k; }); });
   }, 30);
+  // Weitere Einsatzmittel: Icons mit Namen darunter (ohne Icon: Name als Plakette)
+  const extras = o.extra ? (inc.extraVehicles || []).slice(0, 8) : [];
+  if (extras.length) {
+    const exLayout = (k) => {
+      const IH = 76 * k, LBL = 26 * k, GAP = 26 * k; font('600', LBL);
+      const items = extras.map((v) => { const im = extraIcons.get(v); const iw = im ? Math.min(190 * k, (im.width / im.height) * IH) : 0; font('600', LBL); const tw = Math.min(g.measureText(v).width, 260 * k); return { v, im, w: Math.max(iw, tw, im ? 0 : tw + 40 * k), iw }; });
+      const rows = [[]]; let x = 0;
+      items.forEach((it) => { if (x + it.w > MAXW && rows[rows.length - 1].length) { rows.push([]); x = 0; } rows[rows.length - 1].push({ ...it, x }); x += it.w + GAP; });
+      return { rows, IH, LBL, rowH: IH + 12 * k + LBL + 8 * k, rowGap: 18 * k };
+    };
+    add((k) => { const L = exLayout(k); return Math.round(36 * k + L.rows.length * L.rowH + (L.rows.length - 1) * L.rowGap); }, (y, k) => {
+      const L = exLayout(k);
+      font('700', 26 * k); g.fillStyle = fg3; g.fillText('MIT IM EINSATZ', PAD, y + 24 * k);
+      L.rows.forEach((row, ri) => row.forEach((it) => {
+        const x = PAD + it.x, yy = y + 36 * k + ri * (L.rowH + L.rowGap);
+        if (it.im) {
+          const hh = (it.im.height / it.im.width) * it.iw;
+          g.save(); g.shadowColor = 'rgba(0,0,0,.3)'; g.shadowBlur = 12 * k; g.shadowOffsetY = 4 * k;
+          g.drawImage(it.im, x + (it.w - it.iw) / 2, yy + (L.IH - hh), it.iw, hh); g.restore();
+        } else {
+          g.fillStyle = chipBg; rr(x, yy + L.IH * 0.18, it.w, L.IH * 0.64, L.IH * 0.32); g.fill();
+          font('400', L.IH * 0.4); g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = fg; g.fillText(/^(ff|bf|feuerwehr|[a-z]*lf\b|kdo|tlf|drl)/i.test(it.v) ? '🚒' : /polizei|streife|cobra/i.test(it.v) ? '🚓' : /^(rth|c\s?\d|christophorus|heli|ah\b)/i.test(it.v) ? '🚁' : '🚑', x + it.w / 2, yy + L.IH * 0.5); g.textBaseline = 'alphabetic';
+        }
+        font('600', L.LBL); g.textAlign = 'center'; g.fillStyle = fg2;
+        let lbl = it.v; while (lbl.length > 3 && g.measureText(lbl).width > it.w + 10 * k) lbl = lbl.slice(0, -2) + '…';
+        g.fillText(lbl, x + it.w / 2, yy + L.IH + 12 * k + L.LBL * 0.85); g.textAlign = 'left';
+      }));
+    }, 30);
+  }
   // Zeiten + Phasenbalken
   const st = INC_TIME_STEPS.filter(([key]) => t[key]);
   if (o.times && !PRAES && st.length) {
@@ -2085,7 +2113,7 @@ async function openIncShare(svcId, incId) {
   const has = {
     icon: true, media: (inc.press || []).some((x) => x.title) || (inc.links || []).some((l) => l.title),
     times: !PRAES && Object.keys(inc.times || {}).length > 0, route: !PRAES && !!(inc.from || inc.to), crew: (svc.colleagues || []).length > 0 || !!state.profile.displayName,
-    kpi: !!(inc.einsatzart || inc.statKz || (inc.extraVehicles || []).length), patient: !!((inc.naca !== null && inc.naca !== undefined && inc.naca !== '') || (inc.pzc || {}).age || (inc.pzc || {}).diag),
+    kpi: !!(inc.einsatzart || inc.statKz), extra: (inc.extraVehicles || []).length > 0, patient: !!((inc.naca !== null && inc.naca !== undefined && inc.naca !== '') || (inc.pzc || {}).age || (inc.pzc || {}).diag),
     note: !!inc.note, star: !!inc.favorite, station: true, date: true, lights: true,
   };
   document.querySelectorAll('.share-ov').forEach((x) => x.remove());
@@ -2110,10 +2138,12 @@ async function openIncShare(svcId, incId) {
   document.body.appendChild(ov);
   const holder = ov.querySelector('.share-canvas');
   let icon = null, canvas = null;
-  const draw = () => { canvas = incShareCanvas(svc, inc, o, icon); canvas.className = 'share-img'; holder.replaceChildren(canvas); const n = +canvas.dataset.dropped; const fit = ov.querySelector('.share-fit'); fit.hidden = !n; fit.textContent = n ? `Nicht alles passt aufs Bild – ${n === 1 ? 'ein Baustein fehlt' : n + ' Bausteine fehlen'}. Format „Story“ bietet mehr Platz.` : ''; };
+  const extraIcons = new Map();
+  const draw = () => { canvas = incShareCanvas(svc, inc, o, icon, extraIcons); canvas.className = 'share-img'; holder.replaceChildren(canvas); const n = +canvas.dataset.dropped; const fit = ov.querySelector('.share-fit'); fit.hidden = !n; fit.textContent = n ? `Nicht alles passt aufs Bild – ${n === 1 ? 'ein Baustein fehlt' : n + ' Bausteine fehlen'}. Format „Story“ bietet mehr Platz.` : ''; };
   const save = () => { const { fmt, theme } = o; const out = { fmt, theme }; SHARE_FIELDS.forEach(([key]) => { out[key] = !!o[key]; }); lsSet(SHARE_KEY, JSON.stringify(out)); };
   draw();
   if (iconSrc && o.icon) shareIconImage(iconSrc).then((im) => { icon = im; if (ov.isConnected) draw(); });
+  [...new Set(inc.extraVehicles || [])].slice(0, 8).forEach((v) => { const src = vehicleIconSrc(v); if (src) shareIconImage(src).then((im) => { if (!im) return; extraIcons.set(v, im); if (ov.isConnected && o.extra) draw(); }); });
   ov.querySelectorAll('[data-opt]').forEach((b) => b.addEventListener('click', () => {
     const key = b.dataset.opt; o[key] = !o[key];
     b.classList.toggle('is-on', o[key]); b.setAttribute('aria-pressed', String(o[key]));
@@ -6203,7 +6233,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 210;
+const APP_VERSION = 211;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',

@@ -45,7 +45,7 @@ test('Einsatz als Bild: Auswahl, Format und Download', async ({ page, isMobile }
   noErrors(errors);
 });
 
-test('Einsatz als Bild: Fahrzeug-Icon wird gezeichnet', async ({ page }) => {
+test('Einsatz als Bild: Fahrzeug-Icons inkl. weiterer Einsatzmittel', async ({ page }) => {
   const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAAEklEQVR42mP8z8BQz0AEYBxVSAQAhcwD/b3pmtwAAAAASUVORK5CYII=';
   const errors = await openApp(page);
   await page.evaluate((src) => { state.vehicleCategories = [{ id: 'c1', name: 'RTW', iconNormal: src }]; state.vehicleAssignments = { 'RTW 1': 'c1' }; }, png);
@@ -54,8 +54,13 @@ test('Einsatz als Bild: Fahrzeug-Icon wird gezeichnet', async ({ page }) => {
     const orig = CanvasRenderingContext2D.prototype.drawImage;
     CanvasRenderingContext2D.prototype.drawImage = function (...a) { window.__imgs++; return orig.apply(this, a); };
   });
+  await page.evaluate(() => { findIncident('s1', 'i1').inc.extraVehicles = ['RTW 1', 'FF Musterdorf']; window.__drawn = []; const f = CanvasRenderingContext2D.prototype.fillText; CanvasRenderingContext2D.prototype.fillText = function (t, ...a) { window.__drawn.push(String(t)); return f.call(this, t, ...a); }; });
   await page.evaluate(() => openIncidentView('s1', 'i1'));
   await page.click('#btn-iv-share');
-  await expect.poll(() => page.evaluate(() => window.__imgs)).toBeGreaterThan(0);
+  // Hauptfahrzeug + weiteres Einsatzmittel mit Icon
+  await expect.poll(() => page.evaluate(() => window.__imgs)).toBeGreaterThan(1);
+  const drawn = (await page.evaluate(() => window.__drawn)).join(' | ');
+  expect(drawn).toContain('FF Musterdorf');
+  expect(drawn).toContain('🚒');
   noErrors(errors);
 });
