@@ -5542,8 +5542,8 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 198;
-const APP_VERSION_DATE = '06.12.2026';
+const APP_VERSION = 199;
+const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',
   darstellung: 'Darstellung',
@@ -6150,6 +6150,7 @@ function settingsPageStartseite(el, title) {
 function settingsPagePortal(el, title) {
   const code = portalBookmarkletCode();
   el.innerHTML = `${title}
+    ${boxSettingsHtml()}
     <div class="set-group-header">So funktioniert’s</div>
     <div class="set-group"><div class="set-row"><span class="set-row-text set-row-sub pi-steps">
       1. Lesezeichen unten einmal einrichten.<br>2. Im Dienstplan-Portal anmelden und einen <b>Tagesdienstplan</b> öffnen.<br>3. Lesezeichen „→ Einsatztagebuch“ antippen → „Kopieren“.<br>4. Hier in der App: Dienstplan → 📋 <b>Aus Portal einfügen</b>.</span></div></div>
@@ -6178,6 +6179,7 @@ function settingsPagePortal(el, title) {
   };
   el.querySelector('.pi-drag').addEventListener('click', (e) => { e.preventDefault(); toast('Ziehen statt tippen: in die Lesezeichenleiste deines Browsers.', 'info', 3000); });
   el.querySelector('#pi-paste').onclick = () => pastePortalPlan();
+  boxSettingsFill(el);
   el.querySelector('#pi-us-dl').onclick = () => saveFile(new Blob([portalUserscript()], { type: 'text/javascript' }), 'einsatztagebuch-tagesdienstplan.user.js', 'Userscript');
   el.querySelector('#pi-us-copy').onclick = async (e) => { const b = e.currentTarget; try { await navigator.clipboard.writeText(portalUserscript()); b.textContent = 'Kopiert ✓'; } catch (_) { b.textContent = 'Fehlgeschlagen'; } setTimeout(() => { b.textContent = 'Kopieren'; }, 1800); };
   const redo = () => { const sc = el.closest('#settings-sub') || el; const y = sc.scrollTop; renderSettingsPage(); requestAnimationFrame(() => { sc.scrollTop = y; }); };
@@ -13408,6 +13410,7 @@ function syncErrText(code, d = {}) {
     unauthorized: 'Nicht angemeldet oder Zugangsschlüssel falsch.', account_exists: 'Auf diesem Server gibt es schon ein Konto – bitte anmelden.',
     bad_username: 'Benutzername: 3–40 Zeichen (Buchstaben, Ziffern, . _ -).', conflict: 'Auf einem anderen Gerät wurde inzwischen geändert.',
     not_found: 'Diese Funktion kennt der Worker noch nicht – bitte den Worker aktualisieren.', too_large: 'Daten zu groß.',
+    no_box: 'Briefkasten ist nicht eingerichtet.', box_exists: 'Briefkasten ist schon eingerichtet.',
   })[code] || 'Server-Fehler' + (code ? ` (${code})` : '');
 }
 
@@ -13702,6 +13705,167 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden' && lsGet(SYNC_DIRTY_KEY) === '1') syncNow({ quiet: true }).catch(() => {});
   if (document.visibilityState === 'visible') syncNow({ quiet: true }).catch(() => {});
 });
+
+// ── Briefkasten ─────────────────────────────────────────────────────────────
+// Das Userscript im Dienstplan-Portal wirft Tagesdienstpläne verschlüsselt in
+// den Briefkasten am Worker (ECDH P-256 → HKDF → AES-GCM). Den privaten Schlüssel
+// hat nur die App: er liegt mit dem Sync-Schlüssel verschlüsselt am Worker, so
+// kann jedes angemeldete Gerät abholen. Der Worker sieht nur Chiffrat.
+const BOX_INFO = 'etb-briefkasten v1';
+let boxBusy = false, boxLastPoll = 0, boxUnsupported = false, boxKeyMemo = null;
+async function boxOpen(envl, boxId, privateKey) {
+  if (!envl || envl.v !== 1 || envl.alg !== 'ECDH-P256+HKDF-SHA256+A256GCM') throw new Error('Unbekanntes Format.');
+  const enc = new TextEncoder(), epk = unb64u(envl.epk);
+  const pub = await crypto.subtle.importKey('raw', epk, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const bits = await crypto.subtle.deriveBits({ name: 'ECDH', public: pub }, privateKey, 256);
+  const hk = await crypto.subtle.importKey('raw', bits, 'HKDF', false, ['deriveKey']);
+  const key = await crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: epk, info: enc.encode(BOX_INFO) }, hk, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+  let bytes = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64u(envl.iv), additionalData: enc.encode(BOX_INFO + '|' + boxId) }, key, unb64u(envl.ct)));
+  if (envl.z) bytes = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+  return new TextDecoder().decode(bytes);
+}
+async function boxSha(text) { return b64u(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))); }
+/** Schlüsseldaten aus info.wrapped → { boxId, w, jwk, key, code } (pro Stand zwischengespeichert, nur im Speicher). */
+async function boxSecrets(info) {
+  if (boxKeyMemo && boxKeyMemo.ct === info.wrapped.ct) return boxKeyMemo.v;
+  const { boxId, jwk, w } = await syncDecrypt(info.wrapped);
+  const key = await crypto.subtle.importKey('jwk', jwk, { name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
+  const raw = new Uint8Array(65); raw[0] = 4; raw.set(unb64u(jwk.x), 1); raw.set(unb64u(jwk.y), 33);
+  const code = w ? 'ETB-BOX1.' + b64u(new TextEncoder().encode(JSON.stringify({ u: lsGet(SYNC_URL_KEY).replace(/\/+$/, ''), b: boxId, w, k: b64u(raw) }))) : '';
+  const v = { boxId, w, jwk, key, code };
+  boxKeyMemo = { ct: info.wrapped.ct, v };
+  return v;
+}
+async function boxInfo() {
+  try { const i = await syncApi('/sync/box/info'); boxUnsupported = false; return i; }
+  catch (e) { if (e.code === 'not_found') boxUnsupported = true; throw e; }
+}
+async function boxCreate() {
+  const kp = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  const jwk = await crypto.subtle.exportKey('jwk', kp.privateKey);
+  const boxId = b64u(crypto.getRandomValues(new Uint8Array(12)));
+  const w = b64u(crypto.getRandomValues(new Uint8Array(24)));
+  const wrapped = await syncEncrypt({ boxId, jwk: { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y, d: jwk.d }, w });
+  try { await syncApi('/sync/box/create', { boxId, writeHash: await boxSha(w), wrapped }); }
+  catch (e) { if (e.code !== 'box_exists') throw e; } // anderes Gerät war schneller → dessen Briefkasten verwenden
+}
+async function boxRotate(info) {
+  const s = await boxSecrets(info);
+  const w = b64u(crypto.getRandomValues(new Uint8Array(24)));
+  const wrapped = await syncEncrypt({ boxId: s.boxId, jwk: s.jwk, w });
+  await syncApi('/sync/box/rotate', { writeHash: await boxSha(w), wrapped });
+  boxKeyMemo = null;
+}
+/** Briefkasten leeren: alles abholen, entschlüsseln und im Import-Fenster zeigen.
+ *  quiet: ohne Meldungen (automatisch beim Öffnen der App). */
+async function boxFetch({ quiet = false } = {}) {
+  if (!syncOn() || boxBusy || (quiet && boxUnsupported)) return 0;
+  boxBusy = true; boxLastPoll = Date.now();
+  try {
+    const info = await boxInfo();
+    if (!info.boxId) { if (!quiet) toast('Briefkasten ist nicht eingerichtet.', 'info', 2500); return 0; }
+    const { items } = await syncApi('/sync/box/list');
+    if (!items || !items.length) { if (!quiet) toast('Briefkasten ist leer.', 'info', 2000); return 0; }
+    // Ist gerade ein Fenster offen, nicht dazwischenfunken – nur Hinweis zeigen, abgeholt wird beim Antippen
+    if (quiet && (topVisibleOverlay() || isTypingSomewhere())) { showBoxBar(items.length); return items.length; }
+    const s = await boxSecrets(info);
+    const done = [], days = new Map(), missing = []; let bad = 0, at = 0;
+    for (const it of items.slice(0, 50)) {
+      let p = null;
+      try { const g = await syncApi('/sync/box/get', { id: it.id }); p = parsePortalText(await boxOpen(g.env, s.boxId, s.key)); }
+      catch (e) { if (e.code === 'not_found') { done.push(it.id); continue; } }
+      done.push(it.id);
+      if (!p) { bad++; continue; }
+      at = Math.max(at, p.at || it.at);
+      (p.multi ? p.days : [p]).forEach((d) => { const k = portalPlanKey(d.station, d.date); const x = days.get(k); if (!x || d.at >= x.at) days.set(k, d); });
+      if (p.multi) missing.push(...p.missing);
+    }
+    const list = [...days.values()].sort((x, y) => x.date.localeCompare(y.date) || x.station.localeCompare(y.station));
+    const miss = missing.filter((m, i, a) => !days.has(m.date) && !list.some((d) => d.date === m.date) && a.findIndex((x) => x.date === m.date && x.why === m.why) === i);
+    if (list.length) {
+      document.querySelectorAll('.pr-bar').forEach((x) => x.remove());
+      // openPortalImport speichert jeden Tag sofort beim Dienst (recordPortalPlan) → danach darf der Umschlag weg
+      openPortalImport(list.length === 1 && !miss.length ? list[0] : { multi: true, at: at || Date.now(), days: list, missing: miss });
+    }
+    if (done.length) await syncApi('/sync/box/del', { ids: done }).catch(() => {});
+    if (bad) toast(`${bad} Sendung${bad === 1 ? '' : 'en'} im Briefkasten nicht lesbar – verworfen.`, 'error', 4000);
+    else if (!list.length && !quiet) toast('Nichts Neues im Briefkasten.', 'info', 2000);
+    return list.length;
+  } catch (e) {
+    if (!quiet) toast(e.message || 'Briefkasten nicht erreichbar.', 'error', 3500);
+    return 0;
+  } finally { boxBusy = false; }
+}
+function showBoxBar(n) {
+  if (document.querySelector('.pr-bar.is-box')) return;
+  document.querySelectorAll('.pr-bar').forEach((x) => x.remove());
+  const bar = document.createElement('div');
+  bar.className = 'pr-bar is-box';
+  bar.innerHTML = `<span>📬 ${n === 1 ? 'Neuer Tagesdienstplan' : `${n} neue Sendungen`}</span><button type="button" class="btn-primary">Ansehen</button><button type="button" class="pr-x" aria-label="Schließen">✕</button>`;
+  bar.querySelector('.btn-primary').onclick = () => { bar.remove(); boxFetch(); };
+  bar.querySelector('.pr-x').onclick = () => bar.remove();
+  document.body.appendChild(bar);
+}
+// beim Öffnen und Zurückkehren in die App nachsehen (höchstens alle 45 s)
+function boxPollSoon() {
+  if (!syncOn() || document.visibilityState !== 'visible' || Date.now() - boxLastPoll < 45000) return;
+  setTimeout(() => boxFetch({ quiet: true }), 1500);
+}
+document.addEventListener('visibilitychange', boxPollSoon);
+if (document.readyState === 'complete') boxPollSoon(); else window.addEventListener('load', boxPollSoon);
+setInterval(() => { if (document.querySelector('.pr-bar.is-box')) return; boxPollSoon(); }, 5 * 60000);
+
+/** Einstellungen → Tagesdienstplan: Abschnitt „Briefkasten“ (lädt den Stand vom Worker nach). */
+function boxSettingsHtml() {
+  return `<div class="set-group-header">📬 Portal-Briefkasten (direkt senden)</div><div id="box-sec"><div class="set-group"><div class="set-row"><span class="set-row-text set-row-sub">${syncOn() ? 'Lade …' : ''}</span></div></div></div>`;
+}
+async function boxSettingsFill(el) {
+  const sec = el.querySelector('#box-sec');
+  if (!sec) return;
+  const foot = '<p class="set-group-footer">Das Userscript schickt Tagesdienstpläne verschlüsselt an deinen Worker – kein Kopieren und Einfügen mehr. Lesen kann sie nur die App (Schlüssel bleibt in deinem Konto, mit deinem Sync-Passwort verschlüsselt). Nicht abgeholte Sendungen löscht der Worker nach 14 Tagen.</p>';
+  if (!syncOn()) {
+    sec.innerHTML = `<div class="set-group"><div class="set-row"><span class="set-row-text set-row-sub">Braucht Konto &amp; Sync – der Briefkasten liegt auf deinem Worker.</span></div><div class="set-row"><button type="button" class="btn-secondary" id="box-to-sync" style="flex:1">Konto &amp; Sync öffnen</button></div></div>${foot}`;
+    sec.querySelector('#box-to-sync').onclick = () => openSettingsPage('konto');
+    return;
+  }
+  let info;
+  try { info = await boxInfo(); }
+  catch (e) { sec.innerHTML = `<div class="set-group"><div class="set-row"><span class="set-row-text set-row-sub">${escHtml(e.code === 'not_found' ? 'Dein Worker kennt den Briefkasten noch nicht – bitte den Worker aktualisieren.' : e.message)}</span></div></div>`; return; }
+  if (!sec.isConnected) return;
+  const again = () => boxSettingsFill(el);
+  const busy = (b, t) => { b.disabled = true; b.textContent = t; };
+  if (!info.boxId) {
+    sec.innerHTML = `<div class="set-group"><div class="set-row"><button type="button" class="btn-primary" id="box-create" style="flex:1">Briefkasten einrichten</button></div></div>${foot}`;
+    sec.querySelector('#box-create').onclick = async (e) => { busy(e.currentTarget, 'Richte ein …'); try { await boxCreate(); toast('Briefkasten eingerichtet.', 'success', 1800); } catch (err) { toast(err.message, 'error', 3500); } again(); };
+    return;
+  }
+  let s = null;
+  try { s = await boxSecrets(info); } catch (e) { sec.innerHTML = `<div class="set-group"><div class="set-row"><span class="set-row-text set-row-sub">${escHtml(e.message)}</span></div></div>`; return; }
+  const when = (t) => (t ? `${new Date(t).toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit' })} ${formatTimeHM(new Date(t))}` : '—');
+  sec.innerHTML = `<div class="set-group">
+      <div class="set-row"><span class="set-row-text">Status</span><span class="set-row-value">${info.count ? `<b>${info.count}</b> wartend` : 'leer'} · zuletzt ${escHtml(when(info.last))}</span></div>
+      <div class="set-row"><button type="button" class="btn-primary" id="box-fetch" style="flex:1">📬 Jetzt abholen</button></div>
+    </div>
+    <div class="set-group-header">Kopplungs-Code fürs Userscript</div>
+    <div class="set-group">
+      <div class="set-row"><textarea readonly class="pi-code box-code" rows="3" hidden>${escHtml(s.code)}</textarea><button type="button" class="btn-secondary" id="box-show" style="flex:1">Code anzeigen</button><button type="button" class="btn-secondary" id="box-copy">Kopieren</button></div>
+    </div>
+    <p class="set-group-footer">Im Portal die Einstellungen des Userscripts öffnen und den Code bei „Briefkasten (direkt senden)“ einfügen. Der Code erlaubt nur das Einwerfen – lesen kann damit niemand. Trotzdem nicht weitergeben.</p>
+    <div class="set-group">
+      <div class="set-row"><button type="button" class="btn-secondary" id="box-rotate" style="flex:1">Neuen Code erzeugen</button></div>
+      <div class="set-row"><button type="button" class="btn-secondary pd-all-del" id="box-off" style="flex:1">Briefkasten ausschalten</button></div>
+    </div>
+    <p class="set-group-footer">„Neuer Code“ macht den alten sofort ungültig (z. B. wenn ein Gerät verloren ging) – danach im Userscript neu koppeln. „Ausschalten“ löscht den Briefkasten samt wartender Sendungen.</p>${foot}`;
+  sec.querySelector('#box-fetch').onclick = async (e) => { busy(e.currentTarget, 'Hole ab …'); await boxFetch(); again(); };
+  sec.querySelector('#box-show').onclick = (e) => { const ta = sec.querySelector('.box-code'); ta.hidden = !ta.hidden; e.currentTarget.textContent = ta.hidden ? 'Code anzeigen' : 'Code verbergen'; };
+  sec.querySelector('#box-copy').onclick = async (e) => {
+    const b = e.currentTarget;
+    try { await navigator.clipboard.writeText(s.code); } catch (_) { const ta = sec.querySelector('.box-code'); ta.hidden = false; ta.focus(); ta.select(); document.execCommand('copy'); }
+    b.textContent = 'Kopiert ✓'; setTimeout(() => { b.textContent = 'Kopieren'; }, 1800);
+  };
+  sec.querySelector('#box-rotate').onclick = async (e) => { if (!confirm('Neuen Kopplungs-Code erzeugen? Der alte gilt dann nicht mehr – im Userscript neu koppeln.')) return; busy(e.currentTarget, 'Erzeuge …'); try { await boxRotate(info); toast('Neuer Code erzeugt – bitte im Userscript neu koppeln.', 'success', 3000); } catch (err) { toast(err.message, 'error', 3500); } again(); };
+  sec.querySelector('#box-off').onclick = async (e) => { if (!confirm('Briefkasten ausschalten? Wartende Sendungen werden gelöscht, das Userscript kann nichts mehr schicken.')) return; busy(e.currentTarget, 'Schalte aus …'); try { await syncApi('/sync/box/off'); boxKeyMemo = null; toast('Briefkasten ausgeschaltet.', 'success', 1800); } catch (err) { toast(err.message, 'error', 3500); } again(); };
+}
 
 // ── Kalender-Abo ────────────────────────────────────────────────────────────
 // Die App erstellt den Kalender (alle Dienste aus dem Tagebuch mit Fahrzeug,
