@@ -439,7 +439,7 @@ function normalizeState(s) {
       inc.incidentNumber = txt(inc.incidentNumber);
       inc.from = txt(inc.from);
       inc.to = txt(inc.to);
-      inc.links = objList(inc.links).map((l) => ({ url: txt(l.url), name: txt(l.name) })).filter((l) => /^https?:\/\//i.test(l.url));
+      inc.links = objList(inc.links).map(linkClean).filter(Boolean);
       // Presseaussendungen (gesicherter Text – die Seiten verschwinden nach ca. 2 Wochen)
       const pr = objList(inc.press).map(pressClean).filter(Boolean);
       if (pr.length) inc.press = pr; else delete inc.press;
@@ -940,13 +940,118 @@ function openPressEditor(entry, done, { autoLoad = false } = {}) {
   if (autoLoad && isPressUrl(e.url)) load(); else if (!e.url) $('pr-url').focus({ preventScroll: true });
 }
 
+// ── Medienberichte: Link + Eckdaten (Titel, Datum, Notiz/Auszug) ──────────
+/** Link-Eintrag bereinigen: { url, name (Quelle), title?, date?, note?, at? } */
+function linkClean(l) {
+  if (!l || typeof l !== 'object') return null;
+  const s = (v, n) => (typeof v === 'string' ? v.replace(/\r\n?/g, '\n').trim().slice(0, n) : '');
+  const url = s(l.url, 1000);
+  if (!/^https?:\/\//i.test(url)) return null;
+  const o = { url, name: s(l.name, 120) };
+  const title = s(l.title, 300), date = s(l.date, 40), note = s(l.note, 4000), at = Number(l.at) || 0;
+  if (title) o.title = title;
+  if (date) o.date = date;
+  if (note) o.note = note;
+  if (at) o.at = at;
+  return o;
+}
+/** Datum aus der Seite (meist ISO) → „TT.MM.JJJJ“; Unbekanntes bleibt, wie es ist. */
+function mediaDate(d) {
+  const x = String(d || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(x)) { const t = new Date(x.length === 10 ? x + 'T12:00' : x); if (!isNaN(t)) return t.toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit', year: 'numeric' }); }
+  return x.slice(0, 40);
+}
+/** Eckdaten eines Artikels über den eigenen Worker (Titel, Quelle, Datum, Kurzbeschreibung – nicht der Artikel). */
+async function mediaFetch(url) {
+  const base = workerBase();
+  if (!base || !dpConfigured()) { const e = new Error('Automatisch ausfüllen geht über deinen Worker (Einstellungen → Dienstplan).'); e.code = 'no_worker'; throw e; }
+  let res;
+  try { res = await fetch(base + '/meta?u=' + encodeURIComponent(url), { headers: { Authorization: 'Bearer ' + dpConfig().token }, cache: 'no-store' }); }
+  catch (_) { throw new Error('Worker nicht erreichbar – bitte selbst ausfüllen.'); }
+  let d = {};
+  try { d = await res.json(); } catch (_) {}
+  if (!res.ok) {
+    throw new Error(d.error === 'page_not_found' ? 'Seite nicht (mehr) online – bitte selbst ausfüllen.'
+      : d.error === 'not_found' ? 'Dein Worker kennt das noch nicht – bitte den Worker aktualisieren.'
+      : d.error === 'bad_url' ? 'Diese Adresse kann der Worker nicht abrufen.'
+      : d.error === 'not_html' ? 'Das ist keine Webseite (z. B. PDF) – bitte selbst ausfüllen.'
+      : 'Keine Angaben gefunden – bitte selbst ausfüllen.');
+  }
+  return { title: d.title || '', site: d.site || '', date: mediaDate(d.date), description: d.description || '' };
+}
+/** Ansicht im Einsatz: Links mit Eckdaten aufklappbar, nackte Links als Chips. */
+function linksViewHtml(links) {
+  const rich = links.filter((l) => l.title || l.note || l.date), bare = links.filter((l) => !(l.title || l.note || l.date));
+  return (rich.length ? `<div class="press-list is-view">${rich.map((l) => {
+    const fav = faviconUrl(l.url), src = l.name || portalName(l.url);
+    const head = `<span class="press-ic media-ic" aria-hidden="true">${fav ? `<img src="${escHtml(fav)}" alt="" onerror="this.replaceWith('📰')">` : '📰'}</span><span class="press-st"><b>${escHtml(l.title || src || 'Bericht')}</b><small>${escHtml([l.date, l.title ? src : ''].filter(Boolean).join(' · '))}</small></span>`;
+    return `<details class="press-view"><summary>${head}</summary>
+      ${l.note ? `<div class="press-text">${escHtml(l.note).replace(/\n/g, '<br>')}</div>` : ''}
+      <div class="press-foot"><a ${dpLinkAttrs(l.url)}>Bericht öffnen</a></div></details>`;
+  }).join('')}</div>` : '')
+    + (bare.length ? `<div class="inc-links is-view">${bare.map((l) => linkChipHtml(l, false)).join('')}</div>` : '');
+}
+/** Editor für einen Medienbericht. done(entry|null, {deleted}) */
+function openMediaEditor(entry, done, { autoLoad = false, isNew = false } = {}) {
+  const e = { ...(entry || {}) };
+  document.querySelectorAll('.press-ov').forEach((x) => x.remove());
+  const ov = document.createElement('div');
+  ov.className = 'dialog-overlay lp-ov press-ov media-ov'; ov.style.zIndex = '2300';
+  const fav = faviconUrl(e.url);
+  ov.innerHTML = `<div class="dialog-box lp-box press-box" style="--mc:#ff9f0a">
+    <div class="lp-head"><span class="lp-ic">📰</span><div class="lp-head-t"><h3>Bericht / Link</h3><span>Titel und Notiz bleiben – auch wenn der Artikel später weg ist</span></div><button class="dialog-close lp-x" aria-label="Schließen">✕</button></div>
+    <div class="dialog-body lp-body">
+      <div class="media-url">${fav ? `<img src="${escHtml(fav)}" alt="" onerror="this.style.visibility='hidden'">` : ''}<a ${dpLinkAttrs(e.url)}>${escHtml(e.url)}</a></div>
+      <p class="press-status" id="md-status" hidden></p>
+      <label class="fg-label" for="md-name">Quelle</label>
+      <input type="text" id="md-name" placeholder="z. B. Kleine Zeitung" value="${escHtml(e.name || portalName(e.url))}" autocomplete="off">
+      <label class="fg-label" for="md-title">Titel</label>
+      <input type="text" id="md-title" placeholder="Schlagzeile des Berichts" value="${escHtml(e.title || '')}" autocomplete="off">
+      <label class="fg-label" for="md-date">Datum</label>
+      <input type="text" id="md-date" placeholder="TT.MM.JJJJ" value="${escHtml(e.date || '')}" autocomplete="off">
+      <label class="fg-label" for="md-note">Notiz / Auszug</label>
+      <textarea id="md-note" class="ta-grow" rows="4" placeholder="Eigene Notiz oder ein kurzer Auszug aus dem Bericht">${escHtml(e.note || '')}</textarea>
+    </div>
+    <div class="dialog-footer"><button type="button" class="btn-secondary" id="md-load">Ausfüllen</button>${isNew ? '' : '<button type="button" class="btn-danger" id="md-del">Entfernen</button>'}<button type="button" class="btn-primary" id="md-save">Speichern</button></div>
+  </div>`;
+  document.body.appendChild(ov);
+  const $ = (id) => ov.querySelector('#' + id);
+  const status = (msg, kind = '') => { const st = $('md-status'); st.hidden = !msg; st.textContent = msg || ''; st.className = 'press-status' + (kind ? ' is-' + kind : ''); };
+  let saved = false;
+  const close = () => { ov.classList.add('closing'); setTimeout(() => ov.remove(), 200); if (!saved) done(undefined, {}); };
+  const load = async () => {
+    const b = $('md-load'); b.disabled = true; b.textContent = 'Lädt …'; status('Hole Titel und Datum über deinen Worker …');
+    try {
+      const d = await mediaFetch(e.url);
+      if (!ov.isConnected) return;
+      if (d.title && !$('md-title').value.trim()) $('md-title').value = d.title;
+      if (d.date && !$('md-date').value.trim()) $('md-date').value = d.date;
+      if (d.site && (!$('md-name').value.trim() || $('md-name').value.trim() === portalName(e.url))) $('md-name').value = d.site;
+      if (d.description && !$('md-note').value.trim()) { $('md-note').value = d.description; autoGrowTa($('md-note')); }
+      status(d.title ? '✓ Ausgefüllt – prüfen und speichern.' : 'Nur teilweise gefunden – bitte ergänzen.', d.title ? 'ok' : '');
+    } catch (err) { if (ov.isConnected) status(err.message, err.code === 'no_worker' ? '' : 'err'); }
+    finally { b.disabled = false; b.textContent = 'Ausfüllen'; }
+  };
+  $('md-load').onclick = load;
+  ov.querySelector('.lp-x').onclick = close;
+  ov.addEventListener('click', (ev) => { if (ev.target === ov) close(); });
+  $('md-save').onclick = () => {
+    const out = linkClean({ ...e, name: $('md-name').value, title: $('md-title').value, date: $('md-date').value, note: $('md-note').value, at: e.at || Date.now() });
+    saved = true; close(); done(out, {});
+  };
+  const del = $('md-del');
+  if (del) del.onclick = () => { if (!confirm('Diesen Link entfernen?')) return; saved = true; close(); done(null, { deleted: true }); };
+  autoGrowTa($('md-note'));
+  if (autoLoad && dpConfigured()) load(); else $('md-title').focus({ preventScroll: true });
+}
+
 function faviconUrl(url) {
   try { return 'https://icons.duckduckgo.com/ip3/' + new URL(url).hostname + '.ico'; } catch (_) { return ''; }
 }
 function linkChipHtml(l, removable, i) {
   const fav = faviconUrl(l.url);
   return `<span class="link-chip">${fav ? `<img class="link-fav-img" src="${escHtml(fav)}" alt="" onerror="this.style.visibility='hidden'">` : ''}
-    <a class="link-chip-a" ${dpLinkAttrs(l.url)}>${escHtml(l.name || portalName(l.url) || l.url)}</a>
+    <a class="link-chip-a" ${dpLinkAttrs(l.url)}>${escHtml(l.name || portalName(l.url) || l.url)}${l.title ? `<small class="link-chip-t">${escHtml(pressExcerpt(l.title, 70))}</small>` : ''}</a>
     ${removable ? `<button type="button" class="link-chip-x" data-link-edit="${i}" aria-label="Link bearbeiten">✎</button><button type="button" class="link-chip-x" data-link-del="${i}" aria-label="Link entfernen">✕</button>` : ''}</span>`;
 }
 
@@ -1617,7 +1722,7 @@ function incMediaLine(inc) {
   (inc.links || []).forEach((l) => {
     let host = '';
     try { host = new URL(l.url).hostname.replace(/^www\./, ''); } catch (_) { /* egal */ }
-    parts.push(`📰 ${l.name || host || 'Link'}`);
+    parts.push(`📰 ${l.title || l.name || host || 'Link'}`);
   });
   if (!parts.length) return '';
   const more = parts.length > 2 ? ` · +${parts.length - 2}` : '';
@@ -1727,7 +1832,7 @@ function renderIncidentView() {
     ])
     + (Object.keys(inc.times || {}).length ? group('Zeiten', [incTimesViewHtml(inc.times)]) : '')
     + (inc.from || inc.to ? group('Transport', [`<div class="iv-route"><span><i class="route-dot is-from"></i>${inc.from ? `<span class="crew-link" role="button" data-place="${escHtml(inc.from)}">${escHtml(inc.from)}</span>` : '—'}</span><span><i class="route-dot is-to"></i>${inc.to ? `<span class="crew-link" role="button" data-place="${escHtml(inc.to)}">${escHtml(inc.to)}</span>` : '—'}</span></div>`, `<button type="button" class="iv-jump" data-ff-svc="${escHtml(svc.id)}" data-ff-inc="${escHtml(inc.id)}">🛣️ ${inc.ff ? `Fernfahrt · ${inc.ff.km ? inc.ff.km + ' km' : 'Formular'}` : 'Fernfahrt abrechnen'}<span aria-hidden="true">›</span></button>`]) : '')
-    + ((inc.links || []).length ? group('Berichte & Links', [`<div class="inc-links is-view">${inc.links.map((l) => linkChipHtml(l, false)).join('')}</div>`]) : '')
+    + ((inc.links || []).length ? group('Berichte & Links', [linksViewHtml(inc.links)]) : '')
     + ((inc.press || []).length ? group(inc.press.length === 1 ? 'Presseaussendung' : 'Presseaussendungen', [`<div class="press-list is-view">${pressViewHtml(inc.press)}</div>`]) : '')
     + (inc.note ? group('Notiz', [`<div class="iv-note">${linkifyHtml(inc.note)}</div>`]) : '')
     + (svc.isSeg
@@ -1821,7 +1926,7 @@ function searchIncidents(q) {
       const kz = inc.statKz ? STATKZ_MAP.get(String(inc.statKz)) || '' : '';
       const p = inc.pzc || {};
       const hasNaca = inc.naca !== null && inc.naca !== undefined && inc.naca !== '';
-      const fields = [inc.alarmCode, inc.note, ea, kz, p.diag, pzcDiagnosis(p.diag), hasNaca ? `naca ${inc.naca}` : '', (inc.extraVehicles || []).join(' '), svc.isSeg ? svc.location : '', inc.from, inc.to, ...(inc.press || []).flatMap((x) => [x.title, x.text]), (inc.links || []).map((l) => l.name).join(' ')];
+      const fields = [inc.alarmCode, inc.note, ea, kz, p.diag, pzcDiagnosis(p.diag), hasNaca ? `naca ${inc.naca}` : '', (inc.extraVehicles || []).join(' '), svc.isSeg ? svc.location : '', inc.from, inc.to, ...(inc.press || []).flatMap((x) => [x.title, x.text]), (inc.links || []).map((l) => [l.name, l.title, l.note].filter(Boolean).join(' ')).join(' ')];
       if (fields.some((f) => f && String(f).toLowerCase().includes(q))) hits.push({ svc, inc });
     }
   }
@@ -2429,11 +2534,15 @@ function setupIncExtras(inc) {
     if (!/^https?:\/\//i.test(v)) { toast('Bitte einen Link mit https:// einfügen.', 'info'); return; }
     // Polizei-Presseaussendung: Text gleich sichern (die Seite ist nach ca. 2 Wochen weg)
     if (incLinkEdit < 0 && isPressUrl(v)) { resetLinkForm(); addIncPress({ url: v }, { autoLoad: true }); return; }
-    const entry = { url: v, name: name.value.trim() || portalName(v) };
-    if (incLinkEdit >= 0 && incLinks[incLinkEdit]) incLinks[incLinkEdit] = entry;
-    else if (!incLinks.some((l) => l.url === v)) incLinks.push(entry);
+    const prev = incLinkEdit >= 0 ? incLinks[incLinkEdit] : null;
+    const entry = linkClean({ ...(prev || {}), url: v, name: name.value.trim() || portalName(v) });
+    let idx = -1;
+    if (prev) { incLinks[incLinkEdit] = entry; idx = incLinkEdit; }
+    else if (!incLinks.some((l) => l.url === v)) { incLinks.push(entry); idx = incLinks.length - 1; }
     resetLinkForm();
     renderIncLinks();
+    // neuer Link: gleich Titel & Datum sichern (falls der Artikel später verschwindet)
+    if (!prev && idx >= 0 && dpConfigured()) editIncLink(idx, { autoLoad: true, isNew: true });
   };
   document.getElementById('btn-link-add').onclick = add;
   url.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } };
@@ -2571,6 +2680,17 @@ function resetLinkForm() {
   document.getElementById('link-add-row').hidden = true;
   document.getElementById('btn-link-add').textContent = 'Hinzufügen';
 }
+/** Link im Einsatz-Formular bearbeiten (Quelle, Titel, Datum, Notiz). */
+function editIncLink(i, opts = {}) {
+  const l = incLinks[i];
+  if (!l) return;
+  openMediaEditor(l, (out, { deleted } = {}) => {
+    if (deleted) incLinks.splice(i, 1);
+    else if (out) incLinks[i] = out;
+    else return;
+    renderIncLinks();
+  }, opts);
+}
 function renderIncLinks() {
   const box = document.getElementById('inc-links');
   if (!box) return;
@@ -2584,18 +2704,7 @@ function renderIncLinks() {
   }));
   box.querySelectorAll('[data-link-edit]').forEach((b) => b.addEventListener('click', (e) => {
     e.preventDefault();
-    const i = +b.dataset.linkEdit, l = incLinks[i];
-    if (!l) return;
-    if (incLinkEdit === i) { resetLinkForm(); renderIncLinks(); return; } // nochmal tippen = abbrechen
-    const url = document.getElementById('inc-link-url'), name = document.getElementById('inc-link-name');
-    url.value = l.url;
-    url.oninput && url.oninput();
-    name.value = l.name || '';
-    name.dataset.touched = l.name ? '1' : '';
-    incLinkEdit = i;
-    document.getElementById('btn-link-add').textContent = 'Speichern';
-    renderIncLinks();
-    name.focus({ preventScroll: true });
+    editIncLink(+b.dataset.linkEdit);
   }));
 }
 
@@ -5834,7 +5943,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 206;
+const APP_VERSION = 207;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',

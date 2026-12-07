@@ -5079,3 +5079,14 @@ html.praes #btn-place-map { display: none !important; }
 .setpage-host .popup-two-col { align-items: stretch !important; }
 .setpage-host .popup-col { width: 100%; box-sizing: border-box; }
 .setpage-host .kw-legend { display: block; } .setpage-host .kw-legend .kw-dot { display: inline-block; vertical-align: -1px; margin: 0 3px 0 0; }
+
+/* Medienberichte (Link + Titel, Datum, Notiz) */
+.media-ic { width: 22px; height: 22px; display: inline-grid; place-items: center; font-size: 18px; }
+.media-ic img { width: 18px; height: 18px; border-radius: 4px; }
+.media-url { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; background: var(--fill); font-size: 13px; min-width: 0; }
+.media-url img { width: 16px; height: 16px; flex: none; }
+.media-url a { color: var(--accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.link-chip-t { display: block; font-weight: 400; font-size: 12px; color: var(--text2); overflow: hidden; text-overflow: ellipsis; }
+.inc-links.is-view + .press-list, .press-list + .inc-links.is-view { margin-top: 8px; }
+.media-ov .dialog-footer { gap: 8px; }
+.media-ov .dialog-footer #md-load { margin-right: auto; }
