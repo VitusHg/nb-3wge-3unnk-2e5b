@@ -748,6 +748,33 @@
 
   <script src="vendor/ical.min.js"></script>
   <script src="vendor/rk-dienstplan.js"></script>
-  <script src="app.js"></script>
+  <script>
+    // Datenspeicher (IndexedDB) öffnen und einlesen, dann die App starten
+    (function () {
+      var started = false;
+      function start(res) {
+        if (started) return; started = true;
+        window.__etbKV = res;
+        var sc = document.createElement('script'); sc.src = 'app.js'; document.body.appendChild(sc);
+      }
+      var timer = setTimeout(function () { start({ ok: false, why: 'timeout' }); }, 5000);
+      function fail(why) { clearTimeout(timer); start({ ok: false, why: why }); }
+      try {
+        var rq = indexedDB.open('etb-data', 1);
+        rq.onupgradeneeded = function () { rq.result.createObjectStore('kv'); };
+        rq.onerror = function () { fail('open'); };
+        rq.onsuccess = function () {
+          var db = rq.result, map = {};
+          db.onversionchange = function () { db.close(); };
+          try {
+            var t = db.transaction('kv', 'readonly'), cur = t.objectStore('kv').openCursor();
+            cur.onsuccess = function () { var c = cur.result; if (c) { map[c.key] = c.value; c.continue(); } };
+            t.oncomplete = function () { clearTimeout(timer); start({ ok: true, db: db, map: map }); };
+            t.onerror = t.onabort = function () { fail('read'); };
+          } catch (e) { fail('read'); }
+        };
+      } catch (e) { fail('open'); }
+    })();
+  </script>
 </body>
 </html>

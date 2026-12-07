@@ -14,6 +14,80 @@
 
 // ── Constants ──────────────────────────────────────────────────────────────
 const STORAGE_KEY = 'einsatzTagebuchV4';
+// ── Datenspeicher: Datenbank des Browsers (IndexedDB) ─────────────────────
+// Alle Daten der App (Tagebuch, Listen, Zwischenspeicher, Einstellungen) liegen in IndexedDB
+// („etb-data“ / „kv“). index.html öffnet sie vor dem Start und übergibt den Inhalt
+// (window.__etbKV); hier liegt eine Kopie im Arbeitsspeicher, damit Lesen sofort geht.
+// Jede Änderung wird sofort in die Datenbank geschrieben. Nur drei winzige Schalter, die
+// vor dem ersten Zeichnen gebraucht werden, bleiben in localStorage.
+const KV_MOVED = 'etb_kv_moved';
+const KV_LS_ONLY = new Set(['etb_theme', 'etb_lite', 'etb_praes', KV_MOVED]);
+const kvBoot = window.__etbKV;
+const KV_ON = !!(kvBoot && kvBoot.ok && kvBoot.db);
+const kvMem = new Map(KV_ON ? Object.entries(kvBoot.map || {}) : []);
+const kvDb = KV_ON ? kvBoot.db : null;
+const kvChannel = KV_ON && typeof BroadcastChannel === 'function' ? new BroadcastChannel('etb-kv') : null;
+const kvTab = Math.random().toString(36).slice(2);
+const kvOwnKey = (k) => !!k && !KV_LS_ONLY.has(k) && (k === STORAGE_KEY || k === 'dienstplan_ics_url' || k.startsWith('etb_'));
+const kvUses = (k) => KV_ON && !KV_LS_ONLY.has(k);
+let kvFailShownAt = 0;
+function kvWriteFailed(err) {
+  console.error('Speichern in der Datenbank fehlgeschlagen:', err);
+  if (Date.now() - kvFailShownAt < 4000) return;
+  kvFailShownAt = Date.now();
+  setTimeout(() => { try { toast('Speichern fehlgeschlagen – Gerätespeicher voll? Bitte Daten exportieren.', 'error', 6000); } catch (_) { /* noch nicht bereit */ } }, 0);
+}
+let kvMarked = false;
+function kvWrite(k, v) {
+  return new Promise((res) => {
+    try {
+      const t = kvDb.transaction('kv', 'readwrite');
+      const st = t.objectStore('kv');
+      if (v === null) st.delete(k); else st.put(v, k);
+      t.oncomplete = () => {
+        if (!kvMarked) { kvMarked = true; try { localStorage.setItem(KV_MOVED, '1'); } catch (_) { /* egal */ } }
+        if (kvChannel) kvChannel.postMessage({ k, from: kvTab });
+        res(true);
+      };
+      t.onerror = t.onabort = () => { kvWriteFailed(t.error); res(false); };
+      if (t.commit) t.commit();
+    } catch (err) { kvWriteFailed(err); res(false); }
+  });
+}
+function kvRead(k) {
+  return new Promise((res) => {
+    try { const r = kvDb.transaction('kv', 'readonly').objectStore('kv').get(k); r.onsuccess = () => res(r.result === undefined ? null : r.result); r.onerror = () => res(undefined); } catch (_) { res(undefined); }
+  });
+}
+/** Werte aus localStorage übernehmen (erste Umstellung – oder ein Fenster mit älterer App-Version hat dort geschrieben). */
+function kvAdopt(k) {
+  let v = null;
+  try { v = localStorage.getItem(k); } catch (_) { return; }
+  if (v === null) return;
+  kvMem.set(k, v);
+  kvWrite(k, v).then((ok) => { if (ok) { try { if (localStorage.getItem(k) === v) localStorage.removeItem(k); } catch (_) { /* egal */ } } });
+}
+if (KV_ON) {
+  try {
+    const keys = [];
+    for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (kvOwnKey(k)) keys.push(k); }
+    keys.forEach(kvAdopt);
+  } catch (_) { /* localStorage gesperrt */ }
+} else {
+  // Datenbank nicht erreichbar, aber die Daten liegen schon dort → nichts anzeigen und nichts überschreiben
+  let moved = false;
+  try { moved = localStorage.getItem(KV_MOVED) === '1'; } catch (_) { /* egal */ }
+  if (moved) {
+    const show = () => {
+      document.body.innerHTML = '<div style="max-width:420px;margin:18vh auto 0;padding:24px;font:16px/1.45 -apple-system,system-ui,sans-serif;text-align:center;color:#888">'
+        + '<div style="font-size:44px">🗄️</div><p style="color:inherit"><b>Datenspeicher gerade nicht erreichbar.</b><br>Deine Daten sind nicht verloren – bitte die App neu laden.</p>'
+        + '<button type="button" onclick="location.reload()" style="font:inherit;font-weight:600;padding:10px 22px;border:0;border-radius:12px;background:#ff3b30;color:#fff">Neu laden</button></div>';
+    };
+    if (document.body) show(); else document.addEventListener('DOMContentLoaded', show);
+    throw new Error('Datenspeicher nicht erreichbar');
+  }
+}
+
 // Einsatz-Zeiten (früh definiert, da normalizeState sie beim Laden braucht)
 const INC_TIME_STEPS = [['erhalten', 'Erhalten', '📟'], ['anfahrt', 'Anfahrt', '🚑'], ['ort', 'Am Einsatzort', '📍'],
   ['transport', 'Transport', '🛏️'], ['ziel', 'Am Ziel', '🏥'], ['beendet', 'Beendet', '🏁']];
@@ -259,7 +333,7 @@ let svcColleagues = [];
 
 function loadState() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = KV_ON ? kvMem.get(STORAGE_KEY) : localStorage.getItem(STORAGE_KEY);
     if (raw) return praesStrip(normalizeState(JSON.parse(raw)), true);
   } catch (_) {}
   return defaultState();
@@ -399,7 +473,8 @@ function toDisplayName(v) {
 let saveErrorShownAt = 0;
 function saveState() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(praesFull(state)));
+    const json = JSON.stringify(praesFull(state));
+    if (KV_ON) { kvMem.set(STORAGE_KEY, json); kvWrite(STORAGE_KEY, json); } else localStorage.setItem(STORAGE_KEY, json);
     checkNewBadges();
     try { syncNoteChange(); } catch (_) { /* Sync noch nicht geladen */ }
     return true;
@@ -413,11 +488,16 @@ function saveState() {
   }
 }
 
-// Sicherer Zugriff auf einfache Einstellungen in localStorage
+// Sicherer Zugriff auf gespeicherte Werte (Datenbank bzw. localStorage)
 function lsGet(key, fallback = '') {
+  if (kvUses(key)) { const v = kvMem.get(key); return v === undefined || v === null ? fallback : v; }
   try { const v = localStorage.getItem(key); return v === null ? fallback : v; } catch (_) { return fallback; }
 }
 function lsSet(key, value) {
+  if (kvUses(key)) {
+    if (value === null || value === undefined || value === '') { kvMem.delete(key); kvWrite(key, null); } else { const v = String(value); kvMem.set(key, v); kvWrite(key, v); }
+    return true;
+  }
   try {
     if (value === null || value === undefined || value === '') localStorage.removeItem(key);
     else localStorage.setItem(key, value);
@@ -1856,7 +1936,7 @@ function renderFavorites() {
   const favs = favoriteIncidents();
   const media = mediaIncidents();
   let view = 'fav';
-  try { if (localStorage.getItem(HL_KEY) === 'media') view = 'media'; } catch (_) { /* egal */ }
+  if (lsGet(HL_KEY) === 'media') view = 'media';
   const seg = `<div class="seg-control hl-seg" role="tablist">
       <button type="button" role="tab" data-hl="fav" class="${view === 'fav' ? 'active' : ''}" aria-selected="${view === 'fav'}">★ Markiert · ${favs.length}</button>
       <button type="button" role="tab" data-hl="media" class="${view === 'media' ? 'active' : ''}" aria-selected="${view === 'media'}">📰 Medien &amp; Presse · ${media.length}</button>
@@ -1891,7 +1971,7 @@ function renderFavorites() {
   }
   container.innerHTML = seg + body;
   container.querySelectorAll('[data-hl]').forEach((b) => b.addEventListener('click', () => {
-    try { localStorage.setItem(HL_KEY, b.dataset.hl); } catch (_) { /* egal */ }
+    lsSet(HL_KEY, b.dataset.hl);
     renderFavorites();
   }));
   bindIncidentRows(container);
@@ -5754,7 +5834,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 205;
+const APP_VERSION = 206;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',
@@ -6861,27 +6941,27 @@ async function cacheSize(name) {
   return { bytes, unknown, count };
 }
 
-/** Übersicht: was belegt wie viel Platz (localStorage + Caches). */
+/** Übersicht: was belegt wie viel Platz (Datenbank + Caches). */
 async function renderStorageOverview(root) {
   const box = root.querySelector('#about-storage'), foot = root.querySelector('#about-storage-foot');
   if (!box) return;
-  // localStorage: Zeichen × 2 Byte (Safari zählt UTF-16)
-  const ls = (k) => { try { const v = localStorage.getItem(k); return v ? (k.length + v.length) * 2 : 0; } catch (_) { return 0; } };
+  // Zeichen × 2 Byte (Browser speichern Text als UTF-16)
+  const val = (k) => { if (kvUses(k)) return kvMem.get(k) || ''; try { return localStorage.getItem(k) || ''; } catch (_) { return ''; } };
+  const ls = (k) => { const v = val(k); return v ? (k.length + v.length) * 2 : 0; };
   const size = (x) => (x === undefined ? 0 : JSON.stringify(x).length * 2);
   const listKeys = ['alarmCodes', 'pzcCodes', 'alarmBlaulicht', 'dienststellen'];
   const diary = size(state.services);
   const lists = listKeys.reduce((n, k) => n + size(state[k]), 0);
   const stateTotal = ls(STORAGE_KEY);
   let dp = 0, own = 0, foreign = 0;
-  try {
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (k === STORAGE_KEY) continue;
-      if (/^etb_(ics|dp)/.test(k)) dp += ls(k);
-      else if (/^etb_/.test(k)) own += ls(k);
-      else foreign += ls(k);
-    }
-  } catch (_) {}
+  const allKeys = new Set(KV_ON ? kvMem.keys() : []);
+  try { for (let i = 0; i < localStorage.length; i++) allKeys.add(localStorage.key(i)); } catch (_) {}
+  allKeys.forEach((k) => {
+    if (k === STORAGE_KEY) return;
+    if (/^etb_(ics|dp)/.test(k)) dp += ls(k);
+    else if (/^etb_/.test(k) || k === 'dienstplan_ics_url') own += ls(k);
+    else foreign += ls(k);
+  });
   const other = Math.max(0, stateTotal - diary - lists) + own;
   let app = null, icons = null;
   if ('caches' in window) {
@@ -6918,7 +6998,9 @@ async function renderStorageOverview(root) {
       ${r.icons && icons.count ? `<div class="set-row st-mem-actrow"><span class="set-row-text"><span class="set-row-sub">${r.est ? 'Der Grafik-Server gibt die Dateigröße aus Sicherheitsgründen nicht preis. Angezeigt ist der Rest der Gesamtbelegung – die echte Größe ist meist deutlich kleiner. ' : ''}Auslagern löscht die gespeicherten Grafiken vom Gerät.</span></span><button type="button" class="btn-ghost st-mem-act" id="about-icons-drop">Auslagern</button></div>` : ''}`).join('');
   const est = sysUsage ? ` Laut System belegt diese Adresse insgesamt ${fmtBytes(sysUsage.usage)}${sysUsage.quota ? ` von erlaubten ${fmtBytes(sysUsage.quota)}` : ''}.` : '';
   const pct = Math.round((lsUsed / (5 * 1024 * 1024)) * 100);
-  foot.innerHTML = `Tagebuch, Listen und Einstellungen liegen im Browser-Speicher (localStorage). Safari erlaubt dort etwa 5 MB pro Adresse – davon sind <strong>${fmtBytes(lsUsed)} (${pct} %)</strong> belegt${foreign ? ', inklusive anderer Apps auf dieser Adresse' : ''}.${est} Regelmäßig sichern lohnt sich: iOS kann Daten von Web-Apps löschen, die länger nicht geöffnet wurden.`;
+  foot.innerHTML = KV_ON
+    ? `Tagebuch, Listen, Zwischenspeicher und Einstellungen liegen in der Datenbank des Browsers (IndexedDB) – zusammen <strong>${fmtBytes(stateTotal + dp + own)}</strong>. Dort ist viel mehr Platz als im früheren 5-MB-Speicher.${est} Regelmäßig sichern lohnt sich: iOS kann Daten von Web-Apps löschen, die länger nicht geöffnet wurden.`
+    : `Tagebuch, Listen und Einstellungen liegen im Browser-Speicher (localStorage). Safari erlaubt dort etwa 5 MB pro Adresse – davon sind <strong>${fmtBytes(lsUsed)} (${pct} %)</strong> belegt${foreign ? ', inklusive anderer Apps auf dieser Adresse' : ''}.${est} Regelmäßig sichern lohnt sich: iOS kann Daten von Web-Apps löschen, die länger nicht geöffnet wurden.`;
   const drop = box.querySelector('#about-icons-drop');
   if (drop) drop.addEventListener('click', async () => {
     if (!confirm('Gespeicherte Fahrzeuggrafiken vom Gerät löschen?\n\nSie werden ab jetzt nicht mehr offline gespeichert, sondern bei Bedarf aus dem Netz geladen.')) return;
@@ -10704,7 +10786,8 @@ function init() {
   setTimeout(() => { if (navigator.onLine !== false) syncVehicleIcons().catch(() => {}); }, 2500);
 }
 
-document.addEventListener('DOMContentLoaded', init);
+// index.html startet app.js erst nach dem Öffnen der Datenbank – evtl. nach DOMContentLoaded. setTimeout: erst wenn das ganze Skript geladen ist.
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else setTimeout(init, 0);
 
 // ── Dienstplan (ICS via CORS-Proxy) ───────────────────────────────────────
 
@@ -13395,15 +13478,28 @@ function initAppLifecycle() {
 
   // Änderungen aus einem zweiten Fenster (Safari + Homescreen-App) übernehmen,
   // damit sich die beiden nicht gegenseitig Daten überschreiben.
-  window.addEventListener('storage', (e) => {
-    if (e.key !== STORAGE_KEY || e.newValue === null) return;
+  const applyOtherWindow = (raw) => {
+    if (!raw) return;
     try {
-      state = praesStrip(normalizeState(JSON.parse(e.newValue)), true);
+      state = praesStrip(normalizeState(JSON.parse(raw)), true);
       if (selectedServiceId && !state.services.some((s) => s.id === selectedServiceId)) selectedServiceId = null;
       renderServiceList(); renderServiceDetail();
       refreshActiveView('sync');
     } catch (_) {}
+  };
+  window.addEventListener('storage', (e) => {
+    if (!KV_ON) { if (e.key === STORAGE_KEY && e.newValue !== null) applyOtherWindow(e.newValue); return; }
+    // Fenster mit älterer App-Version schreibt noch in localStorage → übernehmen
+    if (kvOwnKey(e.key) && e.newValue !== null) { kvAdopt(e.key); if (e.key === STORAGE_KEY) applyOtherWindow(e.newValue); }
   });
+  if (kvChannel) kvChannel.onmessage = async (e) => {
+    const { k, from } = e.data || {};
+    if (!k || from === kvTab) return;
+    const v = await kvRead(k);
+    if (v === undefined) return;
+    if (v === null) kvMem.delete(k); else kvMem.set(k, v);
+    if (k === STORAGE_KEY) applyOtherWindow(v);
+  };
 
   // Netzstatus sichtbar machen
   window.addEventListener('offline', () => toast('Offline – Einträge werden lokal gespeichert.', 'info', 3500));
