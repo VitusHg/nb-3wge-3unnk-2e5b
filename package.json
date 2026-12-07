@@ -1,0 +1,12 @@
+{
+  "name": "einsatztagebuch",
+  "private": true,
+  "description": "Einsatztagebuch – automatische Tests (die App selbst braucht keinen Build)",
+  "scripts": {
+    "test": "playwright test",
+    "test:ui": "playwright test --ui"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0"
+  }
+}
