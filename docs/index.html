@@ -29,15 +29,8 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
   <link rel="icon" type="image/png" href="icons/icon-192.png" />
   <script>
-    // Präsentationsmodus: eigenes App-Symbol und eigener Name (vor dem Speichern auf den Home-Bildschirm)
-    if (/[?&]praesentation\b/.test(location.search)) {
-      document.documentElement.classList.add('praes');
-      document.title = 'Einsatztagebuch · Präsentation';
-      document.querySelector('link[rel="manifest"]').href = 'manifest-praesentation.json';
-      document.querySelector('link[rel="apple-touch-icon"]').href = 'icons/praes-apple-touch-icon.png';
-      document.querySelector('link[rel="icon"]').href = 'icons/praes-icon-192.png';
-      document.querySelector('meta[name="apple-mobile-web-app-title"]').content = 'ETB Präsentation';
-    }
+    // Präsentationsmodus (Einstellungen): Zeiten und Transport ausblenden – vor dem ersten Zeichnen
+    try { if (localStorage.getItem('etb_praes') === '1') document.documentElement.classList.add('praes'); } catch (e) { /* ignorieren */ }
   </script>
 </head>
 <body>

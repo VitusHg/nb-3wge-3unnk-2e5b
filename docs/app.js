@@ -186,12 +186,13 @@ const BRIEFCASE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 2
   <rect x="10.5" y="13.5" width="3" height="3" rx="1" fill="rgba(255,255,255,.3)"/>
 </svg>`;
 
-// ── Präsentationsmodus (./?praesentation bzw. ./praesentation/) ────────────
-// Gleiche App, gleiche Daten – nur Einsatzzeiten und Transport (Start/Ziel,
-// Fernfahrt) sind komplett ausgeblendet: nicht erfassbar und in keiner
-// Auswertung. Sie werden dafür beim Laden aus dem Arbeitsstand genommen und beim
-// Speichern, Sync und Export unverändert wieder eingesetzt – es geht nichts verloren.
-const PRAES = /[?&]praesentation\b/.test(location.search);
+// ── Präsentationsmodus (Schalter in den Einstellungen, nur dieses Gerät) ──
+// Einsatzzeiten und Transport (Start/Ziel, Fernfahrt) sind komplett
+// ausgeblendet: nicht erfassbar und in keiner Auswertung. Sie werden dafür aus
+// dem Arbeitsstand genommen und beim Speichern, Sync und Export unverändert
+// wieder eingesetzt – es geht nichts verloren.
+const PRAES_KEY = 'etb_praes';
+let PRAES = (() => { try { return localStorage.getItem(PRAES_KEY) === '1'; } catch (_) { return false; } })();
 const praesHidden = new Map(); // Einsatz-ID → { times, from, to, ff }
 /** Zeiten/Transport aus einem Zustand nehmen. reset: kompletter neuer Stand (Laden, Sync, anderes Fenster). */
 function praesStrip(s, reset) {
@@ -214,6 +215,15 @@ function praesFull(s) {
     if (h && h.ff) o.ff = h.ff; else delete o.ff;
     return o;
   }) })) };
+}
+
+/** Präsentationsmodus ein-/ausschalten (sofort, ohne Neuladen). */
+function setPraes(on) {
+  if (on === PRAES) return;
+  if (on) { PRAES = true; praesStrip(state, true); }
+  else { state = praesFull(state); PRAES = false; praesHidden.clear(); }
+  try { if (on) localStorage.setItem(PRAES_KEY, '1'); else localStorage.removeItem(PRAES_KEY); } catch (_) {}
+  document.documentElement.classList.toggle('praes', on);
 }
 
 // ── State ──────────────────────────────────────────────────────────────────
@@ -5572,7 +5582,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 200;
+const APP_VERSION = 201;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',
@@ -5663,6 +5673,14 @@ function renderSettings() {
       </button>
     </div>
 
+    <div class="set-group">
+      <label class="set-row set-row-switch">
+        <span class="set-row-text"><span class="set-row-title">Präsentationsmodus</span><span class="set-row-sub">Einsatzzeiten und Transport (Start, Ziel, Fernfahrt) ausblenden</span></span>
+        <input type="checkbox" class="set-switch" id="set-praes" ${PRAES ? 'checked' : ''}>
+      </label>
+    </div>
+    <p class="set-group-footer">${PRAES ? 'An: beim Erfassen, im Tagebuch, in der Statistik und in den Stories ausgeblendet. ' : ''}Nur ausgeblendet, nicht gelöscht – Sicherung und Sync enthalten weiter alles. Gilt nur auf diesem Gerät.</p>
+
     <div class="set-group-header">App</div>
     <div class="set-group">
       ${setRow({ icon: 'brush', color: 'indigo', title: 'Darstellung', value: themeLabel(currentTheme()) + (liteOn() ? ' · Leicht' : ''), push: 'darstellung' })}
@@ -5697,6 +5715,11 @@ function renderSettings() {
       ${setRow({ icon: 'info', color: 'gray', title: 'Über', value: 'Version ' + APP_VERSION, push: 'ueber' })}
     </div>
     <p class="set-group-footer">${state.services.length} Dienste · ${incCount} Einsätze – gespeichert nur auf diesem Gerät.</p>`;
+  container.querySelector('#set-praes').addEventListener('change', (e) => {
+    setPraes(e.target.checked);
+    renderSettings(); renderServiceList(); renderServiceDetail(); renderStats(); renderHome().catch(() => {});
+    toast(e.target.checked ? 'Präsentationsmodus an – Zeiten und Transport ausgeblendet.' : 'Präsentationsmodus aus.', 'success', 2200);
+  });
 
   container.querySelectorAll('[data-push]').forEach((btn) => {
     btn.addEventListener('click', () => openSettingsPage(btn.dataset.push));
@@ -6525,14 +6548,9 @@ function settingsPageUeber(el, title) {
   const standalone = window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
   el.innerHTML = `${title}
     <div class="set-about">
-      <img src="icons/${PRAES ? 'praes-' : ''}icon-192.png" alt="">
-      <h3>Einsatztagebuch${PRAES ? ' · Präsentation' : ''}</h3>
+      <img src="icons/icon-192.png" alt="">
+      <h3>Einsatztagebuch</h3>
       <p>Version ${APP_VERSION} · ${APP_VERSION_DATE}</p>
-    </div>
-    <div class="set-group-header">Präsentationsmodus</div>
-    <div class="set-group">
-      <div class="set-row"><span class="set-row-text set-row-sub">${PRAES ? 'Du bist im Präsentationsmodus: Einsatzzeiten und Transport (Start, Ziel, Fernfahrt) sind ausgeblendet – beim Erfassen, im Tagebuch, in der Statistik und in den Stories. Gespeichert bleiben sie trotzdem (Sicherung und Sync enthalten alles).' : 'Gleiche App mit denselben Daten, aber ohne Einsatzzeiten und Transport (Start, Ziel, Fernfahrt) – zum Herzeigen. Lässt sich mit eigenem Symbol auf den Home-Bildschirm legen.'}</span></div>
-      <div class="set-row"><a class="btn-secondary" style="flex:1;text-align:center;text-decoration:none" href="${PRAES ? './' : './?praesentation'}">${PRAES ? 'Normale Ansicht öffnen' : 'Präsentationsmodus öffnen'}</a></div>
     </div>
     <div class="set-group">
       <div class="set-row"><span class="set-row-text set-row-title">Version</span><span class="set-row-value">${APP_VERSION}</span></div>
