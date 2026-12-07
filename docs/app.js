@@ -861,6 +861,12 @@ async function pressFetch(url) {
   }
   return { title: d.title || '', date: d.date || '', text: [d.lead, d.text].filter(Boolean).join('\n\n'), url: d.url || url };
 }
+// „Weiterlesen“ bei der ersten Presseaussendung
+document.addEventListener('click', (ev) => {
+  const b = ev.target.closest && ev.target.closest('[data-press-more]');
+  if (!b) return;
+  const v = b.closest('.press-view'); if (v) v.classList.add('is-full'); b.remove();
+});
 // „Kopieren“ in der Einsatzansicht
 document.addEventListener('click', async (ev) => {
   const b = ev.target.closest && ev.target.closest('[data-press-copy]');
@@ -877,8 +883,8 @@ function pressSource(url) { try { const l = new URL(url).pathname.split('/')[1];
 function pressExcerpt(t, n = 140) { const x = String(t || '').replace(/\s+/g, ' ').trim(); return x.length > n ? x.slice(0, n - 1) + '…' : x; }
 /** Ansicht im Einsatz: aufklappbare Pressetexte. */
 function pressViewHtml(list) {
-  return list.map((p) => `<details class="press-view"><summary><span class="press-ic" aria-hidden="true">🚓</span><span class="press-st"><b>${escHtml(p.title || 'Presseaussendung')}</b><small>${escHtml([p.date, p.url ? pressSource(p.url) : 'selbst eingetragen'].filter(Boolean).join(' · '))}</small></span></summary>
-    <div class="press-text">${escHtml(p.text).replace(/\n/g, '<br>')}</div>
+  return list.map((p, i) => `<details class="press-view is-press${i === 0 ? ' is-lead' : ''}"${i === 0 ? ' open' : ''}><summary><span class="press-ic" aria-hidden="true">🚓</span><span class="press-st"><b>${escHtml(p.title || 'Presseaussendung')}</b><small>${escHtml(['Presseaussendung · ' + (p.url ? pressSource(p.url) : 'selbst eingetragen'), p.date].filter(Boolean).join(' · '))}</small></span></summary>
+    <div class="press-text">${escHtml(p.text).replace(/\n/g, '<br>')}</div>${i === 0 && String(p.text || '').length > 420 ? '<button type="button" class="press-more" data-press-more>Weiterlesen</button>' : ''}
     <div class="press-foot">${p.url ? `<a ${dpLinkAttrs(p.url)}>Original öffnen</a> <span>(meist nur ca. 2 Wochen online)</span>` : ''}<button type="button" class="press-copy" data-press-copy="${escHtml(p.id)}">Kopieren</button></div></details>`).join('');
 }
 /** Editor für eine Presseaussendung (Link laden oder Text selbst eingeben). done(entry|null, {deleted}) */
@@ -979,17 +985,16 @@ async function mediaFetch(url) {
   }
   return { title: d.title || '', site: d.site || '', date: mediaDate(d.date), description: d.description || '' };
 }
-/** Ansicht im Einsatz: Links mit Eckdaten aufklappbar, nackte Links als Chips. */
+/** Ansicht im Einsatz: Berichte mit Notiz aufklappbar, sonst direkt als Link-Zeile. */
 function linksViewHtml(links) {
-  const rich = links.filter((l) => l.title || l.note || l.date), bare = links.filter((l) => !(l.title || l.note || l.date));
-  return (rich.length ? `<div class="press-list is-view">${rich.map((l) => {
-    const fav = faviconUrl(l.url), src = l.name || portalName(l.url);
-    const head = `<span class="press-ic media-ic" aria-hidden="true">${fav ? `<img src="${escHtml(fav)}" alt="" onerror="this.replaceWith('📰')">` : '📰'}</span><span class="press-st"><b>${escHtml(l.title || src || 'Bericht')}</b><small>${escHtml([l.date, l.title ? src : ''].filter(Boolean).join(' · '))}</small></span>`;
+  return links.map((l) => {
+    const fav = faviconUrl(l.url), src = l.name || portalName(l.url) || 'Link';
+    const head = `<span class="press-ic media-ic" aria-hidden="true">${fav ? `<img src="${escHtml(fav)}" alt="" onerror="this.replaceWith('📰')">` : '📰'}</span><span class="press-st"><b>${escHtml(l.title || src)}</b><small>${escHtml([l.title ? src : hostOf(l.url), l.date].filter(Boolean).join(' · '))}</small></span>`;
+    if (!l.note) return `<a class="press-view media-link" ${dpLinkAttrs(l.url)}>${head}<span class="media-go" aria-hidden="true">↗</span></a>`;
     return `<details class="press-view"><summary>${head}</summary>
-      ${l.note ? `<div class="press-text">${escHtml(l.note).replace(/\n/g, '<br>')}</div>` : ''}
+      <div class="press-text">${escHtml(l.note).replace(/\n/g, '<br>')}</div>
       <div class="press-foot"><a ${dpLinkAttrs(l.url)}>Bericht öffnen</a></div></details>`;
-  }).join('')}</div>` : '')
-    + (bare.length ? `<div class="inc-links is-view">${bare.map((l) => linkChipHtml(l, false)).join('')}</div>` : '');
+  }).join('');
 }
 /** Editor für einen Medienbericht. done(entry|null, {deleted}) */
 function openMediaEditor(entry, done, { autoLoad = false, isNew = false } = {}) {
@@ -1833,8 +1838,7 @@ function renderIncidentView() {
     ])
     + (Object.keys(inc.times || {}).length ? group('Zeiten', [incTimesViewHtml(inc.times)]) : '')
     + (inc.from || inc.to ? group('Transport', [`<div class="iv-route"><span><i class="route-dot is-from"></i>${inc.from ? `<span class="crew-link" role="button" data-place="${escHtml(inc.from)}">${escHtml(inc.from)}</span>` : '—'}</span><span><i class="route-dot is-to"></i>${inc.to ? `<span class="crew-link" role="button" data-place="${escHtml(inc.to)}">${escHtml(inc.to)}</span>` : '—'}</span></div>`, `<button type="button" class="iv-jump" data-ff-svc="${escHtml(svc.id)}" data-ff-inc="${escHtml(inc.id)}">🛣️ ${inc.ff ? `Fernfahrt · ${inc.ff.km ? inc.ff.km + ' km' : 'Formular'}` : 'Fernfahrt abrechnen'}<span aria-hidden="true">›</span></button>`]) : '')
-    + ((inc.links || []).length ? group('Berichte & Links', [linksViewHtml(inc.links)]) : '')
-    + ((inc.press || []).length ? group(inc.press.length === 1 ? 'Presseaussendung' : 'Presseaussendungen', [`<div class="press-list is-view">${pressViewHtml(inc.press)}</div>`]) : '')
+    + ((inc.links || []).length || (inc.press || []).length ? group('Medien & Berichte', [`<div class="press-list is-view">${pressViewHtml(inc.press || [])}${linksViewHtml(inc.links || [])}</div>`]) : '')
     + (inc.note ? group('Notiz', [`<div class="iv-note">${linkifyHtml(inc.note)}</div>`]) : '')
     + (svc.isSeg
       ? group('SEG', [
@@ -2168,7 +2172,7 @@ function renderFavorites() {
           <div class="fav-empty-text">Öffne einen Einsatz und tippe auf den Stern, um ihn hier zu sammeln.</div></div>`
       : `<div class="fav-empty"><div class="fav-empty-star">📰</div>
           <div class="fav-empty-title">Noch keine Medienberichte</div>
-          <div class="fav-empty-text">Sobald du bei einem Einsatz unter „Berichte &amp; Links“ einen Medienbericht oder eine Presseaussendung speicherst, erscheint er hier.</div></div>`;
+          <div class="fav-empty-text">Sobald du bei einem Einsatz unter „Medien &amp; Berichte“ einen Medienbericht oder eine Presseaussendung speicherst, erscheint er hier.</div></div>`;
   } else {
     // nach Dienst gruppieren (Reihenfolge: neueste Dienste zuerst)
     const groups = [];
@@ -2594,15 +2598,25 @@ function openIncidentDialog(serviceId, incidentId, opts = {}) {
 let incTimes = {};
 let incLinks = [];
 let incPress = [];
-function renderIncPress() {
-  const box = document.getElementById('inc-press');
+function renderIncPress() { renderIncMedia(); }
+/** Einsatz-Formular: Presseaussendungen (immer zuerst) und Medienberichte in einer Liste. */
+function renderIncMedia() {
+  const box = document.getElementById('inc-media');
   if (!box) return;
-  box.innerHTML = incPress.map((p, i) => `<button type="button" class="press-card" data-press-i="${i}"><span class="press-ic" aria-hidden="true">🚓</span><span class="press-st"><b>${escHtml(p.title || 'Presseaussendung')}</b><small>${escHtml(p.date || '')}${p.date ? ' · ' : ''}${escHtml(pressExcerpt(p.text, 90))}</small></span><span class="set-row-chev">›</span></button>`).join('');
+  box.innerHTML = incPress.map((p, i) => `<button type="button" class="press-card is-press" data-press-i="${i}"><span class="press-ic" aria-hidden="true">🚓</span><span class="press-st"><b>${escHtml(p.title || 'Presseaussendung')}</b><small>${escHtml(['Presseaussendung' + (p.url ? ' · ' + pressSource(p.url) : ''), p.date].filter(Boolean).join(' · '))}</small></span><span class="set-row-chev">›</span></button>`).join('')
+    + incLinks.map((l, i) => mediaCardHtml(l, `data-link-edit="${i}"`)).join('');
   box.querySelectorAll('[data-press-i]').forEach((b) => b.addEventListener('click', () => {
     const i = +b.dataset.pressI;
-    openPressEditor(incPress[i], (out, { deleted }) => { if (deleted) incPress.splice(i, 1); else if (out) incPress[i] = out; renderIncPress(); });
+    openPressEditor(incPress[i], (out, { deleted }) => { if (deleted) incPress.splice(i, 1); else if (out) incPress[i] = out; renderIncMedia(); });
   }));
+  box.querySelectorAll('[data-link-edit]').forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); editIncLink(+b.dataset.linkEdit); }));
 }
+/** Karte für einen Medienbericht (Formular). */
+function mediaCardHtml(l, attrs) {
+  const fav = faviconUrl(l.url), src = l.name || portalName(l.url) || 'Link';
+  return `<button type="button" class="press-card is-link" ${attrs}><span class="press-ic media-ic" aria-hidden="true">${fav ? `<img src="${escHtml(fav)}" alt="" onerror="this.replaceWith('📰')">` : '📰'}</span><span class="press-st"><b>${escHtml(l.title || src)}</b><small>${escHtml([l.title ? src : hostOf(l.url), l.date].filter(Boolean).join(' · '))}</small></span><span class="set-row-chev">›</span></button>`;
+}
+function hostOf(u) { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (_) { return ''; } }
 function addIncPress(seed, opts) {
   openPressEditor(seed, (out) => { if (!out) return; const j = out.url ? incPress.findIndex((x) => x.url === out.url) : -1; if (j >= 0) incPress[j] = { ...out, id: incPress[j].id }; else incPress.push(out); renderIncPress(); setIncSection('links', true); }, opts);
 }
@@ -2804,22 +2818,7 @@ function editIncLink(i, opts = {}) {
     renderIncLinks();
   }, opts);
 }
-function renderIncLinks() {
-  const box = document.getElementById('inc-links');
-  if (!box) return;
-  box.innerHTML = incLinks.map((l, i) => linkChipHtml(l, true, i).replace('class="link-chip"', `class="link-chip${i === incLinkEdit ? ' is-editing' : ''}"`)).join('');
-  box.querySelectorAll('[data-link-del]').forEach((b) => b.addEventListener('click', (e) => {
-    e.preventDefault();
-    const i = +b.dataset.linkDel;
-    incLinks.splice(i, 1);
-    if (incLinkEdit === i) resetLinkForm(); else if (incLinkEdit > i) incLinkEdit--;
-    renderIncLinks();
-  }));
-  box.querySelectorAll('[data-link-edit]').forEach((b) => b.addEventListener('click', (e) => {
-    e.preventDefault();
-    editIncLink(+b.dataset.linkEdit);
-  }));
-}
+function renderIncLinks() { renderIncMedia(); }
 
 /** Nur Ziffern zulassen (iOS ignoriert keypress-Filter zuverlässig nicht). */
 function digitsOnly(el, max, allowed = /[0-9]/) {
@@ -6056,7 +6055,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 208;
+const APP_VERSION = 209;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',

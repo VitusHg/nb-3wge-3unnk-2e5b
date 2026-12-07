@@ -5098,3 +5098,14 @@ html.praes #btn-place-map { display: none !important; }
 .share-img { width: 100%; max-width: 360px; border-radius: 14px; box-shadow: 0 6px 24px rgba(0, 0, 0, .25); }
 .iv-hero .iv-fav { width: 40px; height: 40px; font-size: 20px; }
 .iv-share { margin-right: 6px; }
+
+/* Medien & Berichte: eine Liste, Presseaussendungen zuerst */
+.media-list { margin-bottom: 10px; }
+.press-card.is-press { box-shadow: inset 3px 0 0 #0a84ff; }
+a.press-view.media-link { display: flex; align-items: center; gap: 10px; padding: 10px 12px; color: var(--text); text-decoration: none; }
+a.press-view.media-link .press-st { flex: 1; min-width: 0; }
+.media-go { color: var(--text3); font-size: 17px; }
+.press-st b, .press-st small { overflow: hidden; text-overflow: ellipsis; }
+.press-view.is-press { box-shadow: inset 3px 0 0 #0a84ff; }
+.press-view.is-lead:not(.is-full) .press-text { max-height: 9.5em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 60%, transparent); mask-image: linear-gradient(#000 60%, transparent); }
+.press-more { display: block; margin: 0 12px 4px; padding: 4px 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }

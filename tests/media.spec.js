@@ -41,9 +41,9 @@ test('ohne Worker: Link wird einfach hinzugefügt, Details über ✎', async ({ 
   await page.dispatchEvent('#inc-link-url', 'input');
   await page.click('#btn-link-add');
   await expect(page.locator('.media-ov')).toHaveCount(0);
-  await page.click('#inc-links [data-link-edit="0"]');
+  await page.click('#inc-media [data-link-edit="0"]');
   await page.fill('#md-title', 'Brand in Wohnhaus');
   await page.click('#md-save');
-  await expect(page.locator('#inc-links .link-chip')).toContainText('Brand in Wohnhaus');
+  await expect(page.locator('#inc-media .press-card')).toContainText('Brand in Wohnhaus');
   noErrors(errors);
 });
