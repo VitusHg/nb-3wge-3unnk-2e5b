@@ -1882,113 +1882,261 @@ function renderIncidentView() {
 }
 
 // ── Einsatz als Bild teilen ───────────────────────────────────────────────
-// Bewusst nur „öffentliche“ Angaben: Stichwort, Tag, Fahrzeug, Dienststelle, Blaulicht und
-// Schlagzeilen von Medien/Polizei. Keine Patientendaten (PZC, NACA, Alter, Notiz), keine
-// Besatzung, keine Uhrzeiten und kein Transport – damit passt es auch zum Präsentationsmodus.
-function incShareCanvas(svc, inc) {
-  const W = 1080, H = 1350;
+// Der Nutzer wählt, was aufs Bild kommt. Standard: nur „öffentliche“ Angaben (Stichwort, Tag,
+// Fahrzeug mit Icon, Dienststelle, Blaulicht, Schlagzeilen). Zeiten, Transport, Besatzung,
+// Kennzahlen, Patient und Notiz nur auf Wunsch. Im Präsentationsmodus gibt es Zeiten und
+// Transport gar nicht. Die Auswahl gilt nur auf diesem Gerät.
+const SHARE_KEY = 'etb_share_opts';
+const SHARE_FORMATS = { post: ['Beitrag', 1080, 1350], story: ['Story', 1080, 1920], square: ['Quadrat', 1080, 1080] };
+const SHARE_THEMES = {
+  auto: { label: 'Automatisch' },
+  red: { label: 'Rot', bg: ['#d0262f', '#3a0b10'], fg: '#fff', glow: 'rgba(255,255,255,.16)' },
+  blue: { label: 'Blau', bg: ['#0b4bb3', '#071b40'], fg: '#fff', glow: 'rgba(120,190,255,.2)' },
+  night: { label: 'Nacht', bg: ['#1c1c22', '#050507'], fg: '#fff', glow: 'rgba(255,69,58,.22)' },
+  light: { label: 'Hell', bg: ['#ffffff', '#e9e9ef'], fg: '#111', glow: 'rgba(255,59,48,.12)' },
+};
+const SHARE_FIELDS = [
+  ['icon', 'Fahrzeug-Icon'], ['date', 'Datum'], ['station', 'Fahrzeug & Dienststelle'], ['lights', 'Blaulicht'], ['star', 'Highlight-Stern'],
+  ['media', 'Medien & Presse'], ['times', 'Zeiten & Dauer', 'praes'], ['route', 'Start → Ziel', 'praes'], ['crew', 'Besatzung'],
+  ['kpi', 'Einsatzart & Statistik'], ['patient', 'Patient (NACA, Alter, PZC)', 'sens'], ['note', 'Notiz', 'sens'],
+];
+const SHARE_DEFAULT = { fmt: 'post', theme: 'auto', icon: true, date: true, station: true, lights: true, star: true, media: true, times: false, route: false, crew: false, kpi: false, patient: false, note: false };
+function shareOpts() { let o = {}; try { o = JSON.parse(lsGet(SHARE_KEY) || '{}') || {}; } catch (_) { /* Standard */ } return { ...SHARE_DEFAULT, ...o }; }
+
+const shareIconCache = new Map();
+/** Fahrzeuggrafik als lesbares Bild (aus dem Offline-Speicher, sonst über den Worker) – oder null. */
+function shareIconImage(src) {
+  if (!src) return Promise.resolve(null);
+  if (shareIconCache.has(src)) return shareIconCache.get(src);
+  const fromBlob = async (b) => {
+    if (!b || !b.size) return null;
+    try { return await createImageBitmap(b); } catch (_) { /* z. B. SVG */ }
+    const u = URL.createObjectURL(b);
+    try { const im = new Image(); im.src = u; await im.decode(); return im; } catch (_) { return null; } finally { setTimeout(() => URL.revokeObjectURL(u), 5000); }
+  };
+  const job = (async () => {
+    try { if ('caches' in window) { const r = await (await caches.open(ICON_CACHE)).match(src); if (r && r.type !== 'opaque') { const im = await fromBlob(await r.blob()); if (im) return im; } } } catch (_) { /* weiter */ }
+    try { const r = await fetch(src, { mode: 'cors' }); if (r.ok && r.type !== 'opaque') { const im = await fromBlob(await r.blob()); if (im) return im; } } catch (_) { /* weiter */ }
+    try { if (/^https?:/i.test(src) && !/[?&]etb=/.test(src)) return await fromBlob(await fetchIconViaWorker(src)); } catch (_) { /* kein Icon */ }
+    return null;
+  })();
+  shareIconCache.set(src, job);
+  return job;
+}
+
+/** Bild zeichnen. icon: vorab geladenes Bild oder null. */
+function incShareCanvas(svc, inc, o, icon) {
+  const [, W, H] = SHARE_FORMATS[o.fmt] || SHARE_FORMATS.post;
   const c = document.createElement('canvas'); c.width = W; c.height = H;
   const g = c.getContext('2d');
-  const blue = !!inc.lights;
+  const th = SHARE_THEMES[o.theme === 'auto' ? (inc.lights ? 'blue' : 'red') : o.theme] || SHARE_THEMES.red;
+  const light = th.fg !== '#fff';
+  const fg = th.fg, fg2 = light ? 'rgba(0,0,0,.62)' : 'rgba(255,255,255,.8)', fg3 = light ? 'rgba(0,0,0,.45)' : 'rgba(255,255,255,.6)';
+  const chipBg = light ? 'rgba(0,0,0,.07)' : 'rgba(255,255,255,.17)', boxBg = light ? 'rgba(0,0,0,.05)' : 'rgba(0,0,0,.24)';
   const FONT = '-apple-system, "SF Pro Display", system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
-  const font = (w, px) => { g.font = `${w} ${px}px ${FONT}`; };
-  const bg = g.createLinearGradient(0, 0, W * 0.4, H);
-  bg.addColorStop(0, blue ? '#0b4bb3' : '#c0262d'); bg.addColorStop(1, blue ? '#071b40' : '#3a0b10');
+  const font = (w, px) => { g.font = `${w} ${Math.round(px)}px ${FONT}`; };
+  const rr = (x, y, w, h, r) => { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); };
+  // Hintergrund
+  const bg = g.createLinearGradient(0, 0, W * 0.45, H); bg.addColorStop(0, th.bg[0]); bg.addColorStop(1, th.bg[1]);
   g.fillStyle = bg; g.fillRect(0, 0, W, H);
-  // weiche Lichtkreise
-  [[W * 0.92, H * 0.08, 420, 0.16], [W * 0.05, H * 0.72, 520, 0.09]].forEach(([x, y, r, a]) => {
-    const rg = g.createRadialGradient(x, y, 0, x, y, r); rg.addColorStop(0, `rgba(255,255,255,${a})`); rg.addColorStop(1, 'rgba(255,255,255,0)');
-    g.fillStyle = rg; g.fillRect(0, 0, W, H);
+  [[W * 0.95, H * 0.06, W * 0.45], [W * 0.02, H * 0.78, W * 0.55]].forEach(([x, y, r]) => {
+    const rg = g.createRadialGradient(x, y, 0, x, y, r); rg.addColorStop(0, th.glow); rg.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = rg; g.fillRect(0, 0, W, H);
   });
-  const PAD = 90, MAXW = W - PAD * 2;
+  // Warnmarkierung unten (dezent)
+  const stripeH = 14; g.save(); g.globalAlpha = light ? 0.5 : 0.35;
+  for (let x = -40; x < W + 40; x += 56) { g.fillStyle = x % 112 === 0 ? (light ? '#d0262f' : '#fff') : 'rgba(0,0,0,0)'; g.beginPath(); g.moveTo(x, H); g.lineTo(x + 28, H - stripeH); g.lineTo(x + 56, H - stripeH); g.lineTo(x + 28, H); g.fill(); }
+  g.restore();
+
+  const PAD = 84, MAXW = W - PAD * 2;
   const wrap = (text, maxW, maxLines) => {
-    const words = String(text || '').replace(/\s+/g, ' ').trim().split(' ');
+    const words = String(text || '').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
     const lines = []; let cur = '';
-    for (const w of words) {
-      const t = cur ? cur + ' ' + w : w;
-      if (g.measureText(t).width <= maxW || !cur) cur = t; else { lines.push(cur); cur = w; }
-    }
+    for (const w of words) { const t = cur ? cur + ' ' + w : w; if (g.measureText(t).width <= maxW || !cur) cur = t; else { lines.push(cur); cur = w; } }
     if (cur) lines.push(cur);
     if (lines.length > maxLines) { lines.length = maxLines; let l = lines[maxLines - 1]; while (l && g.measureText(l + ' …').width > maxW) l = l.slice(0, -1); lines[maxLines - 1] = l.trimEnd() + ' …'; }
     return lines;
   };
-  const pill = (x, y, text, fill) => {
-    font('600', 36); const w = g.measureText(text).width + 52, h = 66;
-    g.fillStyle = fill; g.beginPath(); g.roundRect ? g.roundRect(x, y, w, h, 33) : g.rect(x, y, w, h); g.fill();
-    g.fillStyle = '#fff'; g.textBaseline = 'middle'; g.fillText(text, x + 26, y + h / 2 + 1); g.textBaseline = 'alphabetic';
-    return w;
-  };
-  g.fillStyle = '#fff'; g.textAlign = 'left';
-  // Datum (oben fest)
   const d = parseLocalDt(svc.startAt);
-  font('700', 34); g.fillStyle = 'rgba(255,255,255,.78)';
-  g.fillText((d ? d.toLocaleDateString('de-AT', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) : 'Einsatz').toUpperCase(), PAD, 150);
-  // Stichwort: Schrift so groß wie möglich, max. 3 Zeilen ohne Abschneiden
-  let tSize = 104, tl;
-  for (; tSize >= 60; tSize -= 6) { font('800', tSize); tl = wrap(inc.alarmCode || 'Einsatz', MAXW, 99); if (tl.length <= 3) break; }
-  font('800', tSize); tl = wrap(inc.alarmCode || 'Einsatz', MAXW, 3);
-  const sub = [svc.isSeg ? 'SEG' : svc.vehicle, svc.location].filter(Boolean).join(' · ');
-  font('500', 44); const sl = sub ? wrap(sub, MAXW, 2) : [];
-  // Schlagzeilen (Medien/Polizei) – öffentlich verfügbar
-  const heads = [
-    ...(inc.press || []).filter((p) => p.title).map((p) => ({ src: '🚓 ' + (p.url ? pressSource(p.url) : 'Polizei'), t: p.title })),
-    ...(inc.links || []).filter((l) => l.title).map((l) => ({ src: '📰 ' + (l.name || portalName(l.url) || 'Bericht'), t: l.title })),
-  ].map((h) => { font('700', 44); const lines = wrap(h.t, MAXW - 80, 3); return { ...h, lines, h: 40 + 40 + lines.length * 56 + 30 }; });
-  // Höhen: Symbol 150 · Titel · Zeile · Kennzeichen 66 · Schlagzeilen
-  const TOP = 200, BOTTOM = H - 150;
-  const base = 150 + 40 + tl.length * tSize * 1.12 + (sl.length ? 26 + sl.length * 56 : 0) + 40 + 66;
-  const shown = [];
-  let need = base;
-  for (const h of heads) { if (need + 50 + h.h > BOTTOM - TOP) break; need += (shown.length ? 22 : 50) + h.h; shown.push(h); }
-  let y = TOP + Math.max(0, Math.round((BOTTOM - TOP - need) * 0.42));
-  // Symbol
-  font('400', 140); g.fillStyle = '#fff';
-  g.fillText(svc.isSeg ? '⚡' : '🚑', PAD - 6, y + 130);
-  y += 150 + 40;
-  // Stichwort
-  font('800', tSize); g.fillStyle = '#fff';
-  tl.forEach((l) => { y += tSize; g.fillText(l, PAD, y); y += tSize * 0.12; });
-  // Fahrzeug · Dienststelle
-  if (sl.length) { y += 26; font('500', 44); g.fillStyle = 'rgba(255,255,255,.85)'; sl.forEach((l) => { y += 44; g.fillText(l, PAD, y); y += 12; }); }
-  // Kennzeichen
-  y += 40; let x = PAD;
-  x += pill(x, y, inc.lights ? '🔵 Blaulicht' : '⚪ ohne Blaulicht', 'rgba(255,255,255,.18)') + 16;
-  if (inc.favorite) pill(x, y, '★ Highlight', 'rgba(255,190,40,.38)');
-  y += 66;
-  shown.forEach((h, i) => {
-    y += i ? 22 : 50;
-    g.fillStyle = 'rgba(0,0,0,.22)'; g.beginPath(); g.roundRect ? g.roundRect(PAD, y, MAXW, h.h, 28) : g.rect(PAD, y, MAXW, h.h); g.fill();
-    font('600', 32); g.fillStyle = 'rgba(255,255,255,.75)'; g.fillText(h.src, PAD + 40, y + 62);
-    font('700', 44); g.fillStyle = '#fff'; h.lines.forEach((l, j) => g.fillText(l, PAD + 40, y + 62 + 62 + j * 56));
-    y += h.h;
-  });
-  // Fußzeile
-  font('600', 32); g.fillStyle = 'rgba(255,255,255,.6)';
-  g.fillText('Einsatztagebuch', PAD, H - 80);
+  const t = inc.times || {};
+  const p = inc.pzc || {};
+  // ── Bausteine (Höhe bei Maßstab k, zeichnen ab y) ──
+  const blocks = [];
+  const add = (h, draw, gap = 34) => blocks.push({ h, draw, gap });
+  if (o.icon) {
+    if (icon) {
+      add((k) => Math.round(190 * k), (y, k) => {
+        const ih = 190 * k, iw = Math.min(MAXW * 0.8, (icon.width / icon.height) * ih);
+        const hh = (icon.height / icon.width) * iw;
+        g.save(); g.shadowColor = 'rgba(0,0,0,.35)'; g.shadowBlur = 24 * k; g.shadowOffsetY = 8 * k;
+        g.drawImage(icon, PAD, y + (ih - hh), iw, hh); g.restore();
+      });
+    } else {
+      add((k) => Math.round(140 * k), (y, k) => { font('400', 130 * k); g.fillStyle = fg; g.fillText(svc.isSeg ? '⚡' : '🚑', PAD - 6, y + 120 * k); });
+    }
+  }
+  // Stichwort – so groß wie möglich, max. 3 Zeilen
+  const title = inc.alarmCode || 'Einsatz';
+  const titleLayout = (k) => { let sz = 108 * k, tl; for (; sz >= 58 * k; sz -= 6 * k) { font('800', sz); tl = wrap(title, MAXW, 99); if (tl.length <= 3) break; } font('800', sz); return { sz, tl: wrap(title, MAXW, 3) }; };
+  add((k) => { const { sz, tl } = titleLayout(k); return Math.round(tl.length * sz * 1.1); }, (y, k) => {
+    const { sz, tl } = titleLayout(k); g.fillStyle = fg; tl.forEach((l, i) => g.fillText(l, PAD, y + sz * 0.92 + i * sz * 1.1));
+  }, 28);
+  if (o.station) {
+    const sub = [svc.isSeg ? 'SEG' : svc.vehicle, svc.location].filter(Boolean).join(' · ');
+    if (sub) add((k) => { font('500', 44 * k); return Math.round(wrap(sub, MAXW, 2).length * 56 * k); }, (y, k) => { font('500', 44 * k); g.fillStyle = fg2; wrap(sub, MAXW, 2).forEach((l, i) => g.fillText(l, PAD, y + 44 * k + i * 56 * k)); }, 18);
+  }
+  // Chips
+  const chips = [];
+  if (o.lights) chips.push(inc.lights ? '🔵 Blaulicht' : '⚪ ohne Blaulicht');
+  if (o.star && inc.favorite) chips.push('★ Highlight');
+  if (o.kpi) {
+    if (inc.einsatzart) chips.push(EINSATZART_MAP.get(String(inc.einsatzart)) || 'EA ' + inc.einsatzart);
+    if (inc.statKz) chips.push(STATKZ_MAP.get(String(inc.statKz)) || 'KZ ' + inc.statKz);
+    if ((inc.extraVehicles || []).length) chips.push(`+${inc.extraVehicles.length} Einsatzmittel`);
+  }
+  if (o.patient) {
+    if (inc.naca !== null && inc.naca !== undefined && inc.naca !== '') chips.push('NACA ' + inc.naca);
+    if (p.age) chips.push('👤 ' + p.age + ' J.');
+  }
+  const chipRows = (k) => {
+    font('600', 34 * k); const rows = [[]]; let x = 0;
+    chips.forEach((ch) => { const w = g.measureText(ch).width + 48 * k; if (x + w > MAXW && rows[rows.length - 1].length) { rows.push([]); x = 0; } rows[rows.length - 1].push([ch, w]); x += w + 14 * k; });
+    return rows;
+  };
+  if (chips.length) add((k) => { const r = chipRows(k); return Math.round(r.length * 62 * k + (r.length - 1) * 14 * k); }, (y, k) => {
+    chipRows(k).forEach((row, ri) => { let x = PAD; row.forEach(([ch, w]) => {
+      const yy = y + ri * 76 * k; g.fillStyle = ch.startsWith('★') ? 'rgba(255,190,40,.42)' : chipBg; rr(x, yy, w, 62 * k, 31 * k); g.fill();
+      font('600', 34 * k); g.fillStyle = fg; g.textBaseline = 'middle'; g.fillText(ch, x + 24 * k, yy + 32 * k); g.textBaseline = 'alphabetic'; x += w + 14 * k; }); });
+  }, 30);
+  // Zeiten + Phasenbalken
+  const st = INC_TIME_STEPS.filter(([key]) => t[key]);
+  if (o.times && !PRAES && st.length) {
+    const first = t[st[0][0]], last = t[st[st.length - 1][0]], total = st.length > 1 ? hmDiff(first, last) : null;
+    const ph = []; for (let i = 0; i < st.length - 1; i++) { const m = hmDiff(t[st[i][0]], t[st[i + 1][0]]); const pp = INC_PHASES[st[i][0]]; if (pp && m) ph.push([pp[0], pp[1], m]); }
+    const legend = (k) => { font('500', 28 * k); const rows = [[]]; let x = 0; ph.forEach(([l, col, m]) => { const txt = `${l} ${fmtMin(m)}`; const w = g.measureText(txt).width + 24 * k; if (x + w > MAXW && rows[rows.length - 1].length) { rows.push([]); x = 0; } rows[rows.length - 1].push([txt, col, x]); x += w + 26 * k; }); return rows; };
+    add((k) => Math.round(54 * k + (ph.length ? (42 + legend(k).length * 40) * k : 0)), (y, k) => {
+      font('700', 48 * k); g.fillStyle = fg; const head = `⏱ ${first}${st.length > 1 ? ' – ' + last : ''}`; g.fillText(head, PAD, y + 46 * k);
+      if (total && total < 720) { const w = g.measureText(head).width; font('500', 40 * k); g.fillStyle = fg2; g.fillText('· ' + fmtMin(total), PAD + w + 18 * k, y + 46 * k); }
+      if (ph.length) {
+        const sum = ph.reduce((n, x) => n + x[2], 0); let x = PAD; const by = y + 76 * k;
+        g.save(); rr(PAD, by, MAXW, 20 * k, 10 * k); g.clip();
+        ph.forEach(([, col, m]) => { const w = (m / sum) * MAXW; g.fillStyle = col; g.fillRect(x, by, w + 1, 20 * k); x += w; }); g.restore();
+        legend(k).forEach((row, ri) => row.forEach(([txt, col, lx]) => { const yy = by + 52 * k + ri * 40 * k; g.fillStyle = col; g.beginPath(); g.arc(PAD + lx + 9 * k, yy, 8 * k, 0, 7); g.fill(); font('500', 28 * k); g.fillStyle = fg2; g.fillText(txt, PAD + lx + 24 * k, yy + 10 * k); }));
+      }
+    }, 34);
+  }
+  // Start → Ziel
+  if (o.route && !PRAES && (inc.from || inc.to)) {
+    const line = `${inc.from || '—'}  →  ${inc.to || '—'}`;
+    const ff = inc.ff && inc.ff.km ? `🛣️ Fernfahrt · ${inc.ff.km} km` : '';
+    add((k) => { font('600', 42 * k); return Math.round((wrap(line, MAXW - 50 * k, 2).length * 54 + (ff ? 50 : 0)) * k); }, (y, k) => {
+      font('600', 42 * k); g.fillStyle = fg; const ls = wrap(line, MAXW - 50 * k, 2);
+      g.fillText('📍', PAD, y + 42 * k); ls.forEach((l, i) => g.fillText(l, PAD + 54 * k, y + 42 * k + i * 54 * k));
+      if (ff) { font('500', 36 * k); g.fillStyle = fg2; g.fillText(ff, PAD, y + ls.length * 54 * k + 40 * k); }
+    }, 30);
+  }
+  if (o.patient && p.diag) {
+    const dx = `🩺 ${p.diag}${pzcDiagnosis(p.diag) ? ' – ' + pzcDiagnosis(p.diag) : ''}`;
+    add((k) => { font('500', 40 * k); return Math.round(wrap(dx, MAXW, 2).length * 52 * k); }, (y, k) => { font('500', 40 * k); g.fillStyle = fg; wrap(dx, MAXW, 2).forEach((l, i) => g.fillText(l, PAD, y + 40 * k + i * 52 * k)); }, 26);
+  }
+  if (o.crew) {
+    const crew = [state.profile.displayName, ...(svc.colleagues || [])].filter((x) => x && x !== 'Privat');
+    if (crew.length) { const txt = '👥 ' + crew.join(', '); add((k) => { font('500', 40 * k); return Math.round(wrap(txt, MAXW, 2).length * 52 * k); }, (y, k) => { font('500', 40 * k); g.fillStyle = fg2; wrap(txt, MAXW, 2).forEach((l, i) => g.fillText(l, PAD, y + 40 * k + i * 52 * k)); }, 26); }
+  }
+  if (o.note && inc.note) {
+    const q = `„${String(inc.note).replace(/\s+/g, ' ').trim()}“`;
+    add((k) => { font('italic 500', 40 * k); return Math.round(wrap(q, MAXW - 30 * k, 4).length * 52 * k); }, (y, k) => {
+      font('italic 500', 40 * k); const ls = wrap(q, MAXW - 30 * k, 4); g.fillStyle = fg3; g.fillRect(PAD, y + 4 * k, 6 * k, ls.length * 52 * k - 6 * k);
+      g.fillStyle = fg; ls.forEach((l, i) => g.fillText(l, PAD + 30 * k, y + 40 * k + i * 52 * k)); }, 30);
+  }
+  if (o.media) {
+    const heads = [
+      ...(inc.press || []).filter((x) => x.title).map((x) => ({ src: '🚓 Presseaussendung · ' + (x.url ? pressSource(x.url) : 'Polizei'), t: x.title })),
+      ...(inc.links || []).filter((l) => l.title).map((l) => ({ src: '📰 ' + (l.name || portalName(l.url) || 'Bericht'), t: l.title })),
+    ].slice(0, 3);
+    heads.forEach((hd, i) => add((k) => { font('700', 42 * k); return Math.round((36 + 40 + wrap(hd.t, MAXW - 76 * k, 3).length * 54 + 28) * k); }, (y, k) => {
+      font('700', 42 * k); const ls = wrap(hd.t, MAXW - 76 * k, 3); const h = (36 + 40 + ls.length * 54 + 28) * k;
+      g.fillStyle = boxBg; rr(PAD, y, MAXW, h, 26 * k); g.fill();
+      font('600', 30 * k); g.fillStyle = fg2; g.fillText(hd.src, PAD + 38 * k, y + 60 * k);
+      font('700', 42 * k); g.fillStyle = fg; ls.forEach((l, j) => g.fillText(l, PAD + 38 * k, y + 60 * k + 58 * k + j * 54 * k));
+    }, i ? 18 : 40));
+  }
+  // ── Einpassen: verkleinern, notfalls Bausteine vom Ende weglassen ──
+  const TOP = o.date ? 205 : 110, BOTTOM = H - 140;
+  const total = (k, list) => list.reduce((n, b, i) => n + b.h(k) + (i ? b.gap * k : 0), 0);
+  let k = 1, list = blocks.slice();
+  while (total(k, list) > BOTTOM - TOP && k > 0.66) k -= 0.04;
+  while (list.length > 1 && total(k, list) > BOTTOM - TOP) list.pop();
+  c.dataset.dropped = String(blocks.length - list.length);
+  let y = TOP + Math.max(0, Math.round((BOTTOM - TOP - total(k, list)) * 0.38));
+  g.textAlign = 'left';
+  list.forEach((b, i) => { if (i) y += b.gap * k; b.draw(y, k); y += b.h(k); });
+  // Kopf & Fuß
+  if (o.date) { font('700', 34); g.fillStyle = fg2; g.fillText((d ? d.toLocaleDateString('de-AT', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) : 'Einsatz').toUpperCase(), PAD, 140); g.fillStyle = light ? '#d0262f' : 'rgba(255,255,255,.85)'; rr(PAD, 164, 70, 7, 4); g.fill(); }
+  font('600', 30); g.fillStyle = fg3; g.fillText('Einsatztagebuch', PAD, H - 62);
   return c;
 }
-/** Vorschau mit „Teilen“ (Teilen-Menü am iPhone, sonst Download). */
+
+/** Teilen-Fenster: Vorschau, Auswahl der Inhalte, Format und Stil. */
 async function openIncShare(svcId, incId) {
   const { svc, inc } = findIncident(svcId, incId);
   if (!svc || !inc) return;
-  let blob;
-  try { blob = await canvasPng(incShareCanvas(svc, inc)); } catch (_) { toast('Bild konnte nicht erstellt werden.', 'error'); return; }
-  const url = URL.createObjectURL(blob);
+  let o = shareOpts();
+  const iconSrc = vehicleIconSrc(svc.vehicle, !!inc.lights) || vehicleIconSrc(svc.vehicle);
+  const has = {
+    icon: true, media: (inc.press || []).some((x) => x.title) || (inc.links || []).some((l) => l.title),
+    times: !PRAES && Object.keys(inc.times || {}).length > 0, route: !PRAES && !!(inc.from || inc.to), crew: (svc.colleagues || []).length > 0 || !!state.profile.displayName,
+    kpi: !!(inc.einsatzart || inc.statKz || (inc.extraVehicles || []).length), patient: !!((inc.naca !== null && inc.naca !== undefined && inc.naca !== '') || (inc.pzc || {}).age || (inc.pzc || {}).diag),
+    note: !!inc.note, star: !!inc.favorite, station: true, date: true, lights: true,
+  };
   document.querySelectorAll('.share-ov').forEach((x) => x.remove());
   const ov = document.createElement('div');
   ov.className = 'dialog-overlay lp-ov share-ov'; ov.style.zIndex = '2300';
+  const field = ([key, label, tag]) => (has[key] ? `<button type="button" class="share-tog${o[key] ? ' is-on' : ''}${tag === 'sens' ? ' is-sens' : ''}" data-opt="${key}" aria-pressed="${!!o[key]}">${o[key] ? '✓ ' : ''}${escHtml(label)}</button>` : '');
   ov.innerHTML = `<div class="dialog-box lp-box share-box" style="--mc:#30d158">
-    <div class="lp-head"><span class="lp-ic">🖼️</span><div class="lp-head-t"><h3>Als Bild teilen</h3><span>Ohne Patientendaten, Besatzung, Uhrzeiten und Transport</span></div><button class="dialog-close lp-x" aria-label="Schließen">✕</button></div>
-    <div class="dialog-body"><img class="share-img" src="${url}" alt="Vorschau"></div>
+    <div class="lp-head"><span class="lp-ic">🖼️</span><div class="lp-head-t"><h3>Als Bild teilen</h3><span>Wähle, was aufs Bild kommt</span></div><button class="dialog-close lp-x" aria-label="Schließen">✕</button></div>
+    <div class="dialog-body share-body">
+      <div class="share-prev"><div class="share-canvas"></div><p class="share-fit" hidden></p></div>
+      <div class="share-opts">
+        <div class="seg-control share-fmt" role="tablist" style="grid-template-columns:repeat(3,1fr)">${Object.entries(SHARE_FORMATS).map(([k2, [l]]) => `<button type="button" data-fmt="${k2}" class="${o.fmt === k2 ? 'active' : ''}">${l}</button>`).join('')}</div>
+        <div class="share-themes">${Object.entries(SHARE_THEMES).map(([k2, tt]) => `<button type="button" class="share-theme${o.theme === k2 ? ' is-on' : ''}" data-theme="${k2}" title="${tt.label}" aria-label="Stil ${tt.label}" style="${tt.bg ? `background:linear-gradient(135deg,${tt.bg[0]},${tt.bg[1]})` : 'background:conic-gradient(#d0262f 0 50%,#0b4bb3 0)'}"></button>`).join('')}<span class="share-theme-l">${escHtml(SHARE_THEMES[o.theme] ? SHARE_THEMES[o.theme].label : '')}</span></div>
+        <div class="share-sec">Inhalt</div>
+        <div class="share-togs">${SHARE_FIELDS.filter(([, , tag]) => tag !== 'sens').map(field).join('')}</div>
+        ${has.patient || has.note ? `<div class="share-sec">Vertraulich</div><div class="share-togs">${SHARE_FIELDS.filter(([, , tag]) => tag === 'sens').map(field).join('')}</div><p class="share-warn" ${o.patient || o.note ? '' : 'hidden'}>Patientendaten und Notizen nur teilen, wenn das erlaubt ist – z. B. nie in sozialen Netzwerken.</p>` : ''}
+        ${PRAES ? '<p class="share-hint">Präsentationsmodus: Zeiten und Transport sind ausgeblendet.</p>' : ''}
+      </div>
+    </div>
     <div class="dialog-footer"><button type="button" class="btn-primary" id="share-go">Teilen</button></div>
   </div>`;
   document.body.appendChild(ov);
-  const close = () => { ov.classList.add('closing'); setTimeout(() => { ov.remove(); URL.revokeObjectURL(url); }, 200); };
+  const holder = ov.querySelector('.share-canvas');
+  let icon = null, canvas = null;
+  const draw = () => { canvas = incShareCanvas(svc, inc, o, icon); canvas.className = 'share-img'; holder.replaceChildren(canvas); const n = +canvas.dataset.dropped; const fit = ov.querySelector('.share-fit'); fit.hidden = !n; fit.textContent = n ? `Nicht alles passt aufs Bild – ${n === 1 ? 'ein Baustein fehlt' : n + ' Bausteine fehlen'}. Format „Story“ bietet mehr Platz.` : ''; };
+  const save = () => { const { fmt, theme } = o; const out = { fmt, theme }; SHARE_FIELDS.forEach(([key]) => { out[key] = !!o[key]; }); lsSet(SHARE_KEY, JSON.stringify(out)); };
+  draw();
+  if (iconSrc && o.icon) shareIconImage(iconSrc).then((im) => { icon = im; if (ov.isConnected) draw(); });
+  ov.querySelectorAll('[data-opt]').forEach((b) => b.addEventListener('click', () => {
+    const key = b.dataset.opt; o[key] = !o[key];
+    b.classList.toggle('is-on', o[key]); b.setAttribute('aria-pressed', String(o[key]));
+    b.textContent = (o[key] ? '✓ ' : '') + SHARE_FIELDS.find((f) => f[0] === key)[1];
+    const w = ov.querySelector('.share-warn'); if (w) w.hidden = !(o.patient || o.note);
+    if (key === 'icon' && o.icon && iconSrc && !icon) shareIconImage(iconSrc).then((im) => { icon = im; if (ov.isConnected) draw(); });
+    save(); draw();
+  }));
+  ov.querySelectorAll('[data-fmt]').forEach((b) => b.addEventListener('click', () => { o.fmt = b.dataset.fmt; ov.querySelectorAll('[data-fmt]').forEach((x) => x.classList.toggle('active', x === b)); save(); draw(); }));
+  ov.querySelectorAll('[data-theme]').forEach((b) => b.addEventListener('click', () => {
+    o.theme = b.dataset.theme; ov.querySelectorAll('[data-theme]').forEach((x) => x.classList.toggle('is-on', x === b));
+    ov.querySelector('.share-theme-l').textContent = SHARE_THEMES[o.theme].label; save(); draw();
+  }));
+  const close = () => { ov.classList.add('closing'); setTimeout(() => ov.remove(), 200); };
   ov.querySelector('.lp-x').onclick = close;
   ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
   const d = parseLocalDt(svc.startAt);
   const name = `einsatz-${d ? d.toISOString().slice(0, 10) : 'bild'}-${String(inc.alarmCode || '').toLowerCase().replace(/[^a-z0-9äöüß]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) || 'einsatz'}.png`;
-  ov.querySelector('#share-go').onclick = async () => { if (await saveFile(blob, name, 'Einsatz')) close(); };
+  ov.querySelector('#share-go').onclick = async () => {
+    let blob;
+    try { blob = await canvasPng(canvas); } catch (_) { toast('Bild konnte nicht erstellt werden.', 'error'); return; }
+    if (await saveFile(blob, name, 'Einsatz')) close();
+  };
 }
 
 function toggleFavorite(svcId, incId) {
@@ -6055,7 +6203,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 209;
+const APP_VERSION = 210;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',
