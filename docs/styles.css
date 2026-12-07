@@ -5090,3 +5090,11 @@ html.praes #btn-place-map { display: none !important; }
 .inc-links.is-view + .press-list, .press-list + .inc-links.is-view { margin-top: 8px; }
 .media-ov .dialog-footer { gap: 8px; }
 .media-ov .dialog-footer #md-load { margin-right: auto; }
+
+/* Einsatz als Bild teilen */
+.iv-share { margin-right: 8px; }
+.iv-share svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.share-box .dialog-body { display: flex; justify-content: center; }
+.share-img { width: 100%; max-width: 360px; border-radius: 14px; box-shadow: 0 6px 24px rgba(0, 0, 0, .25); }
+.iv-hero .iv-fav { width: 40px; height: 40px; font-size: 20px; }
+.iv-share { margin-right: 6px; }

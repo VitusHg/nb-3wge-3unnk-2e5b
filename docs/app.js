@@ -1794,6 +1794,7 @@ function renderIncidentView() {
       <div class="iv-hero-title">${escHtml(inc.alarmCode || '—')}</div>
       <div class="iv-hero-sub">${inc.lights ? '<span class="iv-badge iv-badge-blue">Blaulicht</span>' : '<span class="iv-badge">Ohne Blaulicht</span>'}</div>
     </div>
+    <button type="button" id="btn-iv-share" class="iv-fav iv-share" title="Als Bild teilen" aria-label="Als Bild teilen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5v11M8 7.5l4-4 4 4"/><path d="M7 11H5.5v9h13v-9H17"/></svg></button>
     <button type="button" id="btn-iv-fav" class="iv-fav${inc.favorite ? ' active' : ''}" aria-pressed="${inc.favorite ? 'true' : 'false'}"
       title="${inc.favorite ? 'Markierung entfernen' : 'Mit Stern markieren (Highlights)'}" aria-label="${inc.favorite ? 'Markierung entfernen' : 'Mit Stern markieren (Highlights)'}">${inc.favorite ? '★' : '☆'}</button>
   </div>`;
@@ -1872,6 +1873,118 @@ function renderIncidentView() {
   }
   const favBtn = document.getElementById('btn-iv-fav');
   if (favBtn) favBtn.onclick = () => toggleFavorite(svc.id, inc.id);
+  const shareBtn = document.getElementById('btn-iv-share');
+  if (shareBtn) shareBtn.onclick = () => openIncShare(svc.id, inc.id);
+}
+
+// ── Einsatz als Bild teilen ───────────────────────────────────────────────
+// Bewusst nur „öffentliche“ Angaben: Stichwort, Tag, Fahrzeug, Dienststelle, Blaulicht und
+// Schlagzeilen von Medien/Polizei. Keine Patientendaten (PZC, NACA, Alter, Notiz), keine
+// Besatzung, keine Uhrzeiten und kein Transport – damit passt es auch zum Präsentationsmodus.
+function incShareCanvas(svc, inc) {
+  const W = 1080, H = 1350;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  const blue = !!inc.lights;
+  const FONT = '-apple-system, "SF Pro Display", system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+  const font = (w, px) => { g.font = `${w} ${px}px ${FONT}`; };
+  const bg = g.createLinearGradient(0, 0, W * 0.4, H);
+  bg.addColorStop(0, blue ? '#0b4bb3' : '#c0262d'); bg.addColorStop(1, blue ? '#071b40' : '#3a0b10');
+  g.fillStyle = bg; g.fillRect(0, 0, W, H);
+  // weiche Lichtkreise
+  [[W * 0.92, H * 0.08, 420, 0.16], [W * 0.05, H * 0.72, 520, 0.09]].forEach(([x, y, r, a]) => {
+    const rg = g.createRadialGradient(x, y, 0, x, y, r); rg.addColorStop(0, `rgba(255,255,255,${a})`); rg.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = rg; g.fillRect(0, 0, W, H);
+  });
+  const PAD = 90, MAXW = W - PAD * 2;
+  const wrap = (text, maxW, maxLines) => {
+    const words = String(text || '').replace(/\s+/g, ' ').trim().split(' ');
+    const lines = []; let cur = '';
+    for (const w of words) {
+      const t = cur ? cur + ' ' + w : w;
+      if (g.measureText(t).width <= maxW || !cur) cur = t; else { lines.push(cur); cur = w; }
+    }
+    if (cur) lines.push(cur);
+    if (lines.length > maxLines) { lines.length = maxLines; let l = lines[maxLines - 1]; while (l && g.measureText(l + ' …').width > maxW) l = l.slice(0, -1); lines[maxLines - 1] = l.trimEnd() + ' …'; }
+    return lines;
+  };
+  const pill = (x, y, text, fill) => {
+    font('600', 36); const w = g.measureText(text).width + 52, h = 66;
+    g.fillStyle = fill; g.beginPath(); g.roundRect ? g.roundRect(x, y, w, h, 33) : g.rect(x, y, w, h); g.fill();
+    g.fillStyle = '#fff'; g.textBaseline = 'middle'; g.fillText(text, x + 26, y + h / 2 + 1); g.textBaseline = 'alphabetic';
+    return w;
+  };
+  g.fillStyle = '#fff'; g.textAlign = 'left';
+  // Datum (oben fest)
+  const d = parseLocalDt(svc.startAt);
+  font('700', 34); g.fillStyle = 'rgba(255,255,255,.78)';
+  g.fillText((d ? d.toLocaleDateString('de-AT', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) : 'Einsatz').toUpperCase(), PAD, 150);
+  // Stichwort: Schrift so groß wie möglich, max. 3 Zeilen ohne Abschneiden
+  let tSize = 104, tl;
+  for (; tSize >= 60; tSize -= 6) { font('800', tSize); tl = wrap(inc.alarmCode || 'Einsatz', MAXW, 99); if (tl.length <= 3) break; }
+  font('800', tSize); tl = wrap(inc.alarmCode || 'Einsatz', MAXW, 3);
+  const sub = [svc.isSeg ? 'SEG' : svc.vehicle, svc.location].filter(Boolean).join(' · ');
+  font('500', 44); const sl = sub ? wrap(sub, MAXW, 2) : [];
+  // Schlagzeilen (Medien/Polizei) – öffentlich verfügbar
+  const heads = [
+    ...(inc.press || []).filter((p) => p.title).map((p) => ({ src: '🚓 ' + (p.url ? pressSource(p.url) : 'Polizei'), t: p.title })),
+    ...(inc.links || []).filter((l) => l.title).map((l) => ({ src: '📰 ' + (l.name || portalName(l.url) || 'Bericht'), t: l.title })),
+  ].map((h) => { font('700', 44); const lines = wrap(h.t, MAXW - 80, 3); return { ...h, lines, h: 40 + 40 + lines.length * 56 + 30 }; });
+  // Höhen: Symbol 150 · Titel · Zeile · Kennzeichen 66 · Schlagzeilen
+  const TOP = 200, BOTTOM = H - 150;
+  const base = 150 + 40 + tl.length * tSize * 1.12 + (sl.length ? 26 + sl.length * 56 : 0) + 40 + 66;
+  const shown = [];
+  let need = base;
+  for (const h of heads) { if (need + 50 + h.h > BOTTOM - TOP) break; need += (shown.length ? 22 : 50) + h.h; shown.push(h); }
+  let y = TOP + Math.max(0, Math.round((BOTTOM - TOP - need) * 0.42));
+  // Symbol
+  font('400', 140); g.fillStyle = '#fff';
+  g.fillText(svc.isSeg ? '⚡' : '🚑', PAD - 6, y + 130);
+  y += 150 + 40;
+  // Stichwort
+  font('800', tSize); g.fillStyle = '#fff';
+  tl.forEach((l) => { y += tSize; g.fillText(l, PAD, y); y += tSize * 0.12; });
+  // Fahrzeug · Dienststelle
+  if (sl.length) { y += 26; font('500', 44); g.fillStyle = 'rgba(255,255,255,.85)'; sl.forEach((l) => { y += 44; g.fillText(l, PAD, y); y += 12; }); }
+  // Kennzeichen
+  y += 40; let x = PAD;
+  x += pill(x, y, inc.lights ? '🔵 Blaulicht' : '⚪ ohne Blaulicht', 'rgba(255,255,255,.18)') + 16;
+  if (inc.favorite) pill(x, y, '★ Highlight', 'rgba(255,190,40,.38)');
+  y += 66;
+  shown.forEach((h, i) => {
+    y += i ? 22 : 50;
+    g.fillStyle = 'rgba(0,0,0,.22)'; g.beginPath(); g.roundRect ? g.roundRect(PAD, y, MAXW, h.h, 28) : g.rect(PAD, y, MAXW, h.h); g.fill();
+    font('600', 32); g.fillStyle = 'rgba(255,255,255,.75)'; g.fillText(h.src, PAD + 40, y + 62);
+    font('700', 44); g.fillStyle = '#fff'; h.lines.forEach((l, j) => g.fillText(l, PAD + 40, y + 62 + 62 + j * 56));
+    y += h.h;
+  });
+  // Fußzeile
+  font('600', 32); g.fillStyle = 'rgba(255,255,255,.6)';
+  g.fillText('Einsatztagebuch', PAD, H - 80);
+  return c;
+}
+/** Vorschau mit „Teilen“ (Teilen-Menü am iPhone, sonst Download). */
+async function openIncShare(svcId, incId) {
+  const { svc, inc } = findIncident(svcId, incId);
+  if (!svc || !inc) return;
+  let blob;
+  try { blob = await canvasPng(incShareCanvas(svc, inc)); } catch (_) { toast('Bild konnte nicht erstellt werden.', 'error'); return; }
+  const url = URL.createObjectURL(blob);
+  document.querySelectorAll('.share-ov').forEach((x) => x.remove());
+  const ov = document.createElement('div');
+  ov.className = 'dialog-overlay lp-ov share-ov'; ov.style.zIndex = '2300';
+  ov.innerHTML = `<div class="dialog-box lp-box share-box" style="--mc:#30d158">
+    <div class="lp-head"><span class="lp-ic">🖼️</span><div class="lp-head-t"><h3>Als Bild teilen</h3><span>Ohne Patientendaten, Besatzung, Uhrzeiten und Transport</span></div><button class="dialog-close lp-x" aria-label="Schließen">✕</button></div>
+    <div class="dialog-body"><img class="share-img" src="${url}" alt="Vorschau"></div>
+    <div class="dialog-footer"><button type="button" class="btn-primary" id="share-go">Teilen</button></div>
+  </div>`;
+  document.body.appendChild(ov);
+  const close = () => { ov.classList.add('closing'); setTimeout(() => { ov.remove(); URL.revokeObjectURL(url); }, 200); };
+  ov.querySelector('.lp-x').onclick = close;
+  ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
+  const d = parseLocalDt(svc.startAt);
+  const name = `einsatz-${d ? d.toISOString().slice(0, 10) : 'bild'}-${String(inc.alarmCode || '').toLowerCase().replace(/[^a-z0-9äöüß]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) || 'einsatz'}.png`;
+  ov.querySelector('#share-go').onclick = async () => { if (await saveFile(blob, name, 'Einsatz')) close(); };
 }
 
 function toggleFavorite(svcId, incId) {
@@ -5943,7 +6056,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 207;
+const APP_VERSION = 208;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',
