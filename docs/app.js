@@ -5582,7 +5582,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 201;
+const APP_VERSION = 202;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',
@@ -5597,7 +5597,7 @@ const SETTINGS_PAGES = {
   portal: 'Portal-Import',
   dateien: 'Formulare & Dateien',
   benachrichtigungen: 'Benachrichtigungen',
-  daten: 'Daten & Backup',
+  daten: 'Sicherung',
   speicher: 'Speicher',
   konto: 'Konto & Sync',
   ueber: 'Über',
@@ -5605,6 +5605,10 @@ const SETTINGS_PAGES = {
 let settingsSub = null;
 
 const SET_ICONS = {
+  eye: '<svg viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></svg>',
+  home: '<svg viewBox="0 0 24 24"><path d="M4 11.5 12 4.5l8 7"/><path d="M6.5 10v9h11v-9"/></svg>',
+  inbox: '<svg viewBox="0 0 24 24"><path d="M4 13.5 6.5 5.5h11l2.5 8v5h-16z"/><path d="M4 13.5h4.5l1 2h5l1-2H20"/></svg>',
+  file: '<svg viewBox="0 0 24 24"><path d="M7 3.5h7l4 4v13H7z"/><path d="M14 3.5v4h4"/></svg>',
   person: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.6"/><path d="M5 19.5a7 7 0 0 1 14 0"/></svg>',
   brush: '<svg viewBox="0 0 24 24"><path d="M14.5 4.5 19.5 9.5 11 18l-5-5z"/><path d="M6 13c-2 1-2.5 3-2.5 6.5C7 19.5 9 19 10 17"/></svg>',
   pin: '<svg viewBox="0 0 24 24"><path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg>',
@@ -5644,9 +5648,9 @@ function applyTheme(t) {
   if (meta) meta.setAttribute('content', isLightTheme() ? '#f2f2f7' : '#000000');
 }
 
-function setRow({ icon, color, title, sub, value, push, id, cls = '' }) {
+function setRow({ icon, color, title, sub, value, push, id, cls = '', kw = '' }) {
   const attrs = push ? `data-push="${push}"` : id ? `id="${id}"` : '';
-  return `<button type="button" class="set-row has-icon ${cls}" ${attrs}>
+  return `<button type="button" class="set-row has-icon ${cls}" ${attrs} data-kw="${escHtml(kw)}">
     <span class="sq-icon sq-${color}">${SET_ICONS[icon]}</span>
     <span class="set-row-text"><span class="set-row-title">${title}</span>${sub ? `<span class="set-row-sub">${sub}</span>` : ''}</span>
     ${value !== undefined ? `<span class="set-row-value">${value}</span>` : ''}
@@ -5664,57 +5668,61 @@ function renderSettings() {
   const icsUrl = dpConfigured();
   const incCount = state.services.reduce((n, s) => n + (s.incidents || []).length, 0);
 
+  const launch = ({ '': 'Start', 'neu-einsatz': 'Neuer Einsatz', tagebuch: 'Tagebuch', dienstplan: 'Dienstplan', statistik: 'Statistik' })[lsGet('etb_launch_action') || ''] || 'Start';
+  const synced = syncOn() ? (lsGet(SYNC_DIRTY_KEY) === '1' ? 'Ungesichert' : 'An') : 'Aus';
   container.innerHTML = `
+    <div class="set-search-wrap"><input type="search" id="set-search" class="set-search" placeholder="Einstellungen durchsuchen" autocomplete="off" enterkeyhint="search" aria-label="Einstellungen durchsuchen"></div>
     <div class="set-group">
-      <button type="button" class="set-row set-profile" data-push="profil">
+      <button type="button" class="set-row set-profile" data-push="profil" data-kw="name profil anzeigename">
         <span class="set-avatar">${escHtml(initials)}</span>
-        <span class="set-row-text"><span class="set-row-title set-profile-name">${escHtml(name || 'Name festlegen')}</span><span class="set-row-sub">Anzeigename</span></span>
+        <span class="set-row-text"><span class="set-row-title set-profile-name">${escHtml(name || 'Name festlegen')}</span><span class="set-row-sub">Profil · Konto &amp; Sync: ${synced}</span></span>
         <span class="set-row-chev">${SET_ICONS.chev}</span>
       </button>
     </div>
 
+    <div class="set-group-header">Ansicht</div>
     <div class="set-group">
-      <label class="set-row set-row-switch">
-        <span class="set-row-text"><span class="set-row-title">Präsentationsmodus</span><span class="set-row-sub">Einsatzzeiten und Transport (Start, Ziel, Fernfahrt) ausblenden</span></span>
+      ${setRow({ icon: 'brush', color: 'indigo', title: 'Darstellung', value: themeLabel(currentTheme()) + (liteOn() ? ' · Leicht' : ''), push: 'darstellung', kw: 'design hell dunkel theme leicht-modus statistik farbe' })}
+      ${setRow({ icon: 'home', color: 'orange', title: 'Startseite', value: `${homeLayout().filter((m) => m.on).length} Module`, push: 'startseite', kw: 'module reihenfolge wetter stories' })}
+      ${setRow({ icon: 'hand', color: 'teal', title: 'Bedienung', value: launch, push: 'bedienung', kw: 'beim öffnen start links safari kurzbefehle verknüpfung' })}
+      <label class="set-row set-row-switch has-icon" data-kw="präsentation vorführen ausblenden zeiten transport">
+        <span class="sq-icon sq-gray">${SET_ICONS.eye}</span>
+        <span class="set-row-text"><span class="set-row-title">Präsentationsmodus</span>${PRAES ? '<span class="set-row-sub">Zeiten &amp; Transport ausgeblendet</span>' : ''}</span>
         <input type="checkbox" class="set-switch" id="set-praes" ${PRAES ? 'checked' : ''}>
       </label>
     </div>
-    <p class="set-group-footer">${PRAES ? 'An: beim Erfassen, im Tagebuch, in der Statistik und in den Stories ausgeblendet. ' : ''}Nur ausgeblendet, nicht gelöscht – Sicherung und Sync enthalten weiter alles. Gilt nur auf diesem Gerät.</p>
-
-    <div class="set-group-header">App</div>
-    <div class="set-group">
-      ${setRow({ icon: 'brush', color: 'indigo', title: 'Darstellung', value: themeLabel(currentTheme()) + (liteOn() ? ' · Leicht' : ''), push: 'darstellung' })}
-      ${setRow({ icon: 'hand', color: 'orange', title: 'Startseite', sub: 'Module und Reihenfolge', value: String(homeLayout().filter((m) => m.on).length), push: 'startseite' })}
-      ${setRow({ icon: 'hand', color: 'teal', title: 'Bedienung', sub: 'Beim Öffnen, Links, Kurzbefehle', value: ({ '': 'Start', 'neu-einsatz': 'Neuer Einsatz', tagebuch: 'Tagebuch', dienstplan: 'Dienstplan', statistik: 'Statistik' })[lsGet('etb_launch_action') || ''] || 'Start', push: 'bedienung' })}
-    </div>
+    <p class="set-group-footer">Der Präsentationsmodus blendet Einsatzzeiten und Transport (Start, Ziel, Fernfahrt) überall aus – beim Erfassen, im Tagebuch, in der Statistik und in den Stories. Nur ausgeblendet, nicht gelöscht: Sicherung und Sync enthalten weiter alles. Gilt nur auf diesem Gerät.</p>
 
     <div class="set-group-header">Dienstplan</div>
     <div class="set-group">
-      ${setRow({ icon: 'calendar', color: 'red', title: 'Dienstplan', sub: 'Verbindung, Dienststellen', value: icsUrl ? 'Verbunden' : 'Aus', push: 'dienstplan' })}
-      ${setRow({ icon: 'calendar', color: 'orange', title: 'Portal-Import', sub: 'Tagesdienstplan per Lesezeichen übernehmen', push: 'portal' })}
-      ${setRow({ icon: 'disk', color: 'gray', title: 'Formulare &amp; Dateien', sub: 'Vorlagen und Dokumente auf deinem Worker', push: 'dateien' })}
-      ${setRow({ icon: 'bell', color: 'red', title: 'Benachrichtigungen', sub: 'Neuer Einsatz?, Dienstplan-Änderungen', value: quickPushEnabled() ? 'An' : 'Aus', push: 'benachrichtigungen' })}
+      ${setRow({ icon: 'calendar', color: 'red', title: 'Dienstplan', value: icsUrl ? 'Verbunden' : 'Aus', push: 'dienstplan', kw: 'worker verbindung zugangsschlüssel kalender abo' })}
+      ${setRow({ icon: 'building', color: 'blue', title: 'Dienststellen', value: abtRowValue(), push: 'dienststellen', kw: 'abteilung standort id wache' })}
+      ${setRow({ icon: 'inbox', color: 'orange', title: 'Portal-Import', sub: 'Briefkasten, Userscript, Lesezeichen', push: 'portal', kw: 'tagesdienstplan briefkasten userscript lesezeichen kopplung einfügen' })}
+      ${setRow({ icon: 'bell', color: 'red', title: 'Benachrichtigungen', value: quickPushEnabled() ? 'An' : 'Aus', push: 'benachrichtigungen', kw: 'mitteilungen push neuer einsatz änderungen' })}
     </div>
 
-    <div class="set-group-header">Stammdaten</div>
+    <div class="set-group-header">Listen für Einsätze</div>
     <div class="set-group">
-      ${setRow({ icon: 'car', color: 'orange', title: 'Fahrzeuge &amp; Icons', value: `${cats.length} · ${vehicles.size}`, push: 'fahrzeuge' })}
-      ${setRow({ icon: 'siren', color: 'green', title: 'Stichwörter &amp; PZC', value: `${(state.alarmCodes || []).length} · ${(state.pzcCodes || []).length}`, push: 'stichwoerter' })}
-      ${setRow({ icon: 'building', color: 'blue', title: 'Dienststellen', value: abtRowValue(), push: 'dienststellen' })}
-      ${PRAES ? '' : setRow({ icon: 'pin', color: 'teal', title: 'Orte &amp; Ziele', sub: 'Favoriten, Adressen für die Karte', value: String((state.places || []).length), push: 'orte' })}
+      ${setRow({ icon: 'car', color: 'orange', title: 'Fahrzeuge &amp; Icons', value: `${cats.length} · ${vehicles.size}`, push: 'fahrzeuge', kw: 'fahrzeug icon grafik kategorie rtw ktw' })}
+      ${setRow({ icon: 'siren', color: 'green', title: 'Stichwörter &amp; PZC', value: `${(state.alarmCodes || []).length} · ${(state.pzcCodes || []).length}`, push: 'stichwoerter', kw: 'alarmcode stichwort pzc diagnose blaulicht' })}
+      ${PRAES ? '' : setRow({ icon: 'pin', color: 'teal', title: 'Orte &amp; Ziele', value: String((state.places || []).length), push: 'orte', kw: 'favoriten adresse karte krankenhaus ziel start' })}
     </div>
 
-    <div class="set-group-header">Daten</div>
+    <div class="set-group-header">Daten &amp; Konto</div>
     <div class="set-group">
-      ${setRow({ icon: 'cloud', color: 'teal', title: 'Konto &amp; Sync', sub: 'Verschlüsselt sichern, auch am Computer', value: syncOn() ? (lsGet(SYNC_DIRTY_KEY) === '1' ? 'Ungesichert' : 'An') : 'Aus', push: 'konto' })}
-      ${setRow({ icon: 'archive', color: 'blue', title: 'Daten &amp; Backup', sub: 'Sichern, Import, Kalender-Export', push: 'daten' })}
-      ${setRow({ icon: 'disk', color: 'pink', title: 'Speicher', sub: 'Belegung, Fahrzeuggrafiken', value: iconsOfflineEnabled() ? '' : 'Grafiken ausgelagert', push: 'speicher' })}
+      ${setRow({ icon: 'cloud', color: 'teal', title: 'Konto &amp; Sync', value: synced, push: 'konto', kw: 'anmelden passwort synchronisieren server worker geräte' })}
+      ${setRow({ icon: 'archive', color: 'blue', title: 'Sicherung', value: lastBackupAt() ? new Date(lastBackupAt()).toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit' }) : 'nie', push: 'daten', kw: 'backup export import ics kalender zurücksetzen löschen' })}
+      ${setRow({ icon: 'file', color: 'gray', title: 'Formulare &amp; Dateien', push: 'dateien', kw: 'vorlagen kostenersatz dokumente upload' })}
+      ${setRow({ icon: 'disk', color: 'pink', title: 'Speicher', value: iconsOfflineEnabled() ? '' : 'Grafiken ausgelagert', push: 'speicher', kw: 'belegung platz offline grafiken' })}
     </div>
 
     <div class="set-group">
-      ${setRow({ icon: 'info', color: 'gray', title: 'Über', value: 'Version ' + APP_VERSION, push: 'ueber' })}
+      ${setRow({ icon: 'info', color: 'gray', title: 'Über', value: 'Version ' + APP_VERSION, push: 'ueber', kw: 'version update aktualisieren neu laden' })}
     </div>
-    <p class="set-group-footer">${state.services.length} Dienste · ${incCount} Einsätze – gespeichert nur auf diesem Gerät.</p>`;
+    <p class="set-group-footer set-keep">${state.services.length} Dienste · ${incCount} Einsätze</p>
+    <p class="set-search-empty" hidden>Nichts gefunden.</p>`;
+  wireSettingsSearch(container);
+  settingsInfoize(container);
   container.querySelector('#set-praes').addEventListener('change', (e) => {
     setPraes(e.target.checked);
     renderSettings(); renderServiceList(); renderServiceDetail(); renderStats(); renderHome().catch(() => {});
@@ -5731,6 +5739,54 @@ function renderSettings() {
   const tab = document.getElementById('tab-einstellungen');
   if (tab) tab.classList.toggle('sub-open', !!settingsSub);
   markSettingsActive();
+}
+/** Suchfeld über der Einstellungsliste: filtert nach Titel und Stichwörtern. */
+function wireSettingsSearch(root) {
+  const inp = root.querySelector('#set-search');
+  if (!inp) return;
+  const norm = (x) => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const apply = () => {
+    const q = norm(inp.value.trim());
+    let any = false;
+    root.querySelectorAll('.set-group').forEach((g) => {
+      let vis = 0;
+      g.querySelectorAll(':scope > .set-row').forEach((r) => { const hit = !q || norm(r.innerText + ' ' + (r.dataset.kw || '')).includes(q); r.hidden = !hit; if (hit) vis++; });
+      g.hidden = !vis; if (vis) any = true;
+      // Überschrift und Hinweis der Gruppe mit ausblenden
+      for (let n = g.previousElementSibling; n && !n.classList.contains('set-group'); n = n.previousElementSibling) if (n.classList.contains('set-group-header')) { n.hidden = !vis; break; }
+      for (let n = g.nextElementSibling; n && n.classList.contains('set-group-footer'); n = n.nextElementSibling) n.hidden = !!q;
+    });
+    root.querySelector('.set-search-empty').hidden = any;
+  };
+  inp.addEventListener('input', apply);
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { const r = root.querySelector('.set-group:not([hidden]) > .set-row:not([hidden])'); if (r) r.click(); } });
+}
+/** Lange Erklärtexte unter den Gruppen hinter ein ⓘ legen (aufklappbar). Kurze Status-Zeilen bleiben sichtbar.
+ *  Idempotent – läuft auch für nachgeladene Abschnitte (MutationObserver auf der Seite). */
+function settingsInfoize(root) {
+  root.querySelectorAll('.set-group-footer:not([data-info]):not(.set-keep)').forEach((f) => {
+    f.dataset.info = '1';
+    if (f.textContent.trim().length <= 80) return;
+    f.classList.add('set-note');
+    const btn = document.createElement('button');
+    btn.type = 'button'; btn.className = 'set-info-btn'; btn.setAttribute('aria-label', 'Hinweis anzeigen'); btn.setAttribute('aria-expanded', 'false'); btn.textContent = 'i';
+    btn.addEventListener('click', () => { const open = !f.classList.contains('is-open'); f.classList.toggle('is-open', open); btn.classList.toggle('is-open', open); btn.setAttribute('aria-expanded', String(open)); });
+    // Platz: rechts an der Überschrift der Gruppe – sonst rechts unter der Gruppe
+    let head = null;
+    for (let n = f.previousElementSibling; n; n = n.previousElementSibling) {
+      if (n.classList.contains('set-group-header')) { head = n; break; }
+      if (n.classList.contains('set-group-footer') || n.classList.contains('set-page-title')) break;
+    }
+    if (head && !head.querySelector('.set-info-btn')) { head.classList.add('has-info'); head.appendChild(btn); }
+    else { const w = document.createElement('div'); w.className = 'set-info-line'; w.appendChild(btn); f.before(w); }
+  });
+}
+let settingsInfoObs = null;
+function watchSettingsInfo(el) {
+  if (settingsInfoObs || !window.MutationObserver) return;
+  let t = 0;
+  settingsInfoObs = new MutationObserver(() => { clearTimeout(t); t = setTimeout(() => settingsInfoize(el), 30); });
+  settingsInfoObs.observe(el, { childList: true, subtree: true });
 }
 /** Einstellungen nebeneinander (Liste + Seite) ab 900 px Breite. */
 function settingsWide() { return window.matchMedia('(min-width: 900px)').matches; }
@@ -5853,6 +5909,7 @@ function renderSettingsPage() {
   parkHostedRoots();
   builders[settingsSub](el, title);
   lastSettingsPageBuilt = settingsSub;
+  settingsInfoize(el); watchSettingsInfo(el);
 }
 
 // — Profil ——————————————————————————————————————————————————————————————
@@ -6203,34 +6260,43 @@ function settingsPageStartseite(el, title) {
 function settingsPagePortal(el, title) {
   const code = portalBookmarkletCode();
   el.innerHTML = `${title}
+    <div class="set-group">
+      <button type="button" class="set-row set-action" id="pi-paste"><span class="set-row-text set-row-title">📋 Aus Portal einfügen</span></button>
+    </div>
+    <p class="set-group-footer">Übernimmt Fahrzeugnummer, Besatzung und auf Wunsch Zeiten aus einem kopierten Tagesdienstplan in deinen Dienst und speichert den ganzen Tagesdienstplan beim Dienst (wird wie deine Dienste gesichert und synchronisiert).</p>
     ${boxSettingsHtml()}
-    <div class="set-group-header">So funktioniert’s</div>
-    <div class="set-group"><div class="set-row"><span class="set-row-text set-row-sub pi-steps">
-      1. Lesezeichen unten einmal einrichten.<br>2. Im Dienstplan-Portal anmelden und einen <b>Tagesdienstplan</b> öffnen.<br>3. Lesezeichen „→ Einsatztagebuch“ antippen → „Kopieren“.<br>4. Hier in der App: Dienstplan → 📋 <b>Aus Portal einfügen</b>.</span></div></div>
-    <p class="set-group-footer">Das Lesezeichen läuft nur in deinem eigenen, angemeldeten Browser und liest die gerade offene Seite. Dein Passwort bleibt bei dir – es geht weder an die App noch an den Worker. Im Fenster gibt es „Kopieren“ (danach hier „Einfügen“ – am Handy mit der installierten App) und „Kopieren &amp; öffnen“ (öffnet das Einsatztagebuch im Browser gleich mit dem Import – praktisch am Computer).</p>
-    <div class="set-group-header">Lesezeichen einrichten</div>
-    <div class="set-group">
-      <div class="set-row"><textarea readonly class="pi-code" rows="3">${escHtml(code)}</textarea></div>
-      <div class="set-row"><button type="button" class="btn-primary" id="pi-copy" style="flex:1">Lesezeichen-Code kopieren</button></div>
-      <div class="set-row pi-drag-row"><a class="pi-drag" href="${escHtml(code)}" title="Am Computer in die Lesezeichenleiste ziehen">→ Einsatztagebuch</a><span class="set-row-text set-row-sub">Am Computer: diesen Knopf in die Lesezeichenleiste ziehen.</span></div>
-    </div>
-    <p class="set-group-footer">${isIOSDevice() ? 'iPhone/iPad: In Safari irgendeine Seite als Lesezeichen sichern, dann unter Lesezeichen → Bearbeiten den Namen auf „→ Einsatztagebuch“ und die Adresse auf den kopierten Code ändern.' : 'Handy: Irgendeine Seite als Lesezeichen sichern und die Adresse durch den kopierten Code ersetzen.'}</p>
-    <div class="set-group-header">Automatisch mit Userscript (empfohlen)</div>
-    <div class="set-group">
-      <div class="set-row"><span class="set-row-text set-row-sub pi-steps">Mit einem Userscript erscheint auf jedem Tagesdienstplan ein Knopf „→ Einsatztagebuch“, und der Knopf <b>„Tagesdienstplan übernehmen“</b> in deinen Dienst-Details startet das Auslesen gleich von selbst – ganz ohne Lesezeichen.</span></div>
-      <div class="set-row"><button type="button" class="btn-primary" id="pi-us-dl" style="flex:1">Userscript speichern</button><button type="button" class="btn-secondary" id="pi-us-copy">Kopieren</button></div>
-    </div>
-    <p class="set-group-footer">${isIOSDevice() ? 'iPhone/iPad: App „Userscripts“ (kostenlos, App Store) installieren, in Einstellungen → Safari → Erweiterungen aktivieren und für dienstplan.st.roteskreuz.at erlauben. Dann die gespeicherte Datei in den Userscripts-Ordner legen (oder in der Erweiterung „+“ → neues Skript → Code einfügen).' : 'Computer: Erweiterung Tampermonkey oder Violentmonkey installieren, dann „Userscript speichern“ und die Datei öffnen bzw. den Code als neues Skript einfügen.'} Das Skript liest nur die offene Seite und läuft nur auf dienstplan.st.roteskreuz.at.</p>
-    <div class="set-group-header">Übernehmen</div>
-    <div class="set-group"><div class="set-row"><button type="button" class="btn-secondary" id="pi-paste" style="flex:1">📋 Aus Portal einfügen</button></div></div>
-    <p class="set-group-footer">Übernimmt Fahrzeugnummer, Besatzung und auf Wunsch Zeiten in deinen Dienst und kann den ganzen Tagesdienstplan beim Dienst speichern (wird wie deine Dienste gesichert und synchronisiert).</p>
+    <div class="set-group-header">Einrichten</div>
+    <details class="set-disc">
+      <summary><span class="set-row-text"><span class="set-row-title">Userscript</span><span class="set-row-sub">empfohlen · Knopf direkt im Portal</span></span></summary>
+      <div class="set-disc-body">
+        <ol class="set-steps">${isIOSDevice()
+          ? '<li>App „Userscripts“ aus dem App Store installieren.</li><li>Einstellungen → Safari → Erweiterungen: aktivieren und für dienstplan.st.roteskreuz.at erlauben.</li><li>Unten „Speichern“ und die Datei in den Userscripts-Ordner legen.</li>'
+          : '<li>Erweiterung Tampermonkey oder Violentmonkey installieren.</li><li>Unten „Speichern“ und die Datei öffnen – oder den Code als neues Skript einfügen.</li>'}
+          <li>Im Portal erscheint auf jedem Tagesdienstplan „→ Einsatztagebuch“.</li></ol>
+        <div class="set-btns"><button type="button" class="btn-primary" id="pi-us-dl">Speichern</button><button type="button" class="btn-secondary" id="pi-us-copy">Kopieren</button></div>
+        <p class="set-hint">Das Skript liest nur die offene Seite und läuft nur auf dienstplan.st.roteskreuz.at. Mit gekoppeltem Briefkasten schickt es direkt hierher.</p>
+      </div>
+    </details>
+    <details class="set-disc">
+      <summary><span class="set-row-text"><span class="set-row-title">Lesezeichen</span><span class="set-row-sub">ohne Erweiterung</span></span></summary>
+      <div class="set-disc-body">
+        <ol class="set-steps">
+          <li>${isIOSDevice() ? 'In Safari irgendeine Seite als Lesezeichen sichern, dann unter Lesezeichen → Bearbeiten den Namen auf „→ Einsatztagebuch“ und die Adresse auf den kopierten Code ändern.' : 'Am Computer den Knopf unten in die Lesezeichenleiste ziehen – am Handy eine Seite als Lesezeichen sichern und die Adresse durch den kopierten Code ersetzen.'}</li>
+          <li>Im Portal einen Tagesdienstplan öffnen und das Lesezeichen antippen → „Kopieren“.</li>
+          <li>Hier „📋 Aus Portal einfügen“.</li></ol>
+        <textarea readonly class="pi-code" rows="2">${escHtml(code)}</textarea>
+        <div class="set-btns"><button type="button" class="btn-secondary" id="pi-copy">Lesezeichen-Code kopieren</button>${isIOSDevice() ? '' : `<a class="pi-drag" href="${escHtml(code)}" title="In die Lesezeichenleiste ziehen">→ Einsatztagebuch</a>`}</div>
+        <p class="set-hint">Läuft nur in deinem eigenen, angemeldeten Browser. Dein Passwort geht weder an die App noch an den Worker.</p>
+      </div>
+    </details>
     ${portalDaysHtml()}`;
   el.querySelector('#pi-copy').onclick = async (e) => {
     const b = e.currentTarget;
     try { await navigator.clipboard.writeText(code); b.textContent = 'Kopiert ✓'; } catch (_) { const ta = el.querySelector('.pi-code'); ta.focus(); ta.select(); document.execCommand('copy'); b.textContent = 'Kopiert ✓'; }
     setTimeout(() => { b.textContent = 'Lesezeichen-Code kopieren'; }, 1800);
   };
-  el.querySelector('.pi-drag').addEventListener('click', (e) => { e.preventDefault(); toast('Ziehen statt tippen: in die Lesezeichenleiste deines Browsers.', 'info', 3000); });
+  const drag = el.querySelector('.pi-drag');
+  if (drag) drag.addEventListener('click', (e) => { e.preventDefault(); toast('Ziehen statt tippen: in die Lesezeichenleiste deines Browsers.', 'info', 3000); });
   el.querySelector('#pi-paste').onclick = () => pastePortalPlan();
   boxSettingsFill(el);
   el.querySelector('#pi-us-dl').onclick = () => saveFile(new Blob([portalUserscript()], { type: 'text/javascript' }), 'einsatztagebuch-tagesdienstplan.user.js', 'Userscript');
@@ -6367,10 +6433,11 @@ function settingsPageDaten(el, title) {
   el.innerHTML = `${title}
     <div class="set-group-header">Sicherung</div>
     <div class="set-group" id="settings-backup-group">
+      <div class="set-row"><span class="set-row-text set-row-title">Letzte Sicherung</span><span class="set-row-value">${lastBackupAt() ? escHtml(new Date(lastBackupAt()).toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit', year: 'numeric' })) : 'noch keine'}</span></div>
       <button type="button" class="set-row set-action" id="btn-export"><span class="set-row-text set-row-title">Daten exportieren…</span></button>
       <button type="button" class="set-row set-action" id="btn-import-trigger"><span class="set-row-text set-row-title">Daten importieren…</span></button>
     </div>
-    <p class="set-group-footer">${lastBackupAt() ? `Letzte Sicherung: ${escHtml(new Date(lastBackupAt()).toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit', year: 'numeric' }))}. ` : 'Noch keine Sicherung erstellt. '}Am iPhone öffnet „Exportieren“ das Teilen-Menü – z. B. „In Dateien sichern“ (iCloud Drive). Auch Henri-Exporte können importiert werden.</p>
+    <p class="set-group-footer">Am iPhone öffnet „Exportieren“ das Teilen-Menü – z. B. „In Dateien sichern“ (iCloud Drive). Importieren kann auch Henri-Exporte sowie Stichwort- und PZC-Listen.</p>
     <input type="file" id="file-import" accept=".json,application/json,text/json,text/plain,.txt" hidden>
 
     <div class="set-group-header">Kalender</div>
@@ -6385,10 +6452,8 @@ function settingsPageDaten(el, title) {
     <p class="set-group-footer">Du wählst aus, welche Bereiche gelöscht werden – z. B. nur Dienste oder nur Stichwortlisten.</p>
 
     <div class="set-group-header">Datenschutz</div>
-    <div class="set-info">
-      <p>Alle Einträge bleiben ausschließlich auf diesem Gerät. Es gibt keine Analyse- oder Tracking-Skripte. Einzige Verbindung nach außen ist der Abruf deines Dienstplans.</p>
-      <p>Einsatzdaten sind sensibel: Gerät sperren, Sicherungen nicht weitergeben.</p>
-    </div>`;
+    <div class="set-group"><div class="set-row"><span class="set-row-text set-row-sub">Keine Analyse- oder Tracking-Skripte.</span></div></div>
+    <p class="set-group-footer">Deine Einträge liegen auf diesem Gerät. Mit Konto &amp; Sync zusätzlich Ende-zu-Ende verschlüsselt auf deinem eigenen Worker – lesen kann sie nur, wer dein Passwort kennt. Verbindungen nach außen gibt es nur für Funktionen, die du nutzt (Dienstplan, Sync, Karte/Route, Wetter, Fahrzeuggrafiken). Einsatzdaten sind sensibel: Gerät sperren, Sicherungen nicht weitergeben.</p>`;
   el.querySelector('#btn-export').addEventListener('click', openExportDialog);
   el.querySelector('#btn-export-ics').addEventListener('click', openIcsExportDialog);
   el.querySelector('#btn-import-trigger').addEventListener('click', () => el.querySelector('#file-import').click());
@@ -6407,10 +6472,13 @@ function settingsPageBedienung(el, title) {
     </div>
     <p class="set-group-footer">Gilt, wenn die App frisch gestartet wird oder länger als 10 Minuten im Hintergrund war.</p>
     <div class="set-group-header">Kurzbefehle</div>
-    <div class="set-group">
+    <details class="set-disc">
+      <summary><span class="set-row-text"><span class="set-row-title">Direkt-Adressen</span><span class="set-row-sub">${SHORTCUTS.length} Einsprungpunkte zum Kopieren</span></span></summary>
+      <div class="set-disc-body">
       ${SHORTCUTS.map((x) => `<div class="set-row sc-row"><span class="sc-ic">${x.icon}</span><span class="set-row-text"><span class="set-row-title">${x.label}</span><span class="set-row-sub sc-url">${escHtml(location.origin + location.pathname + x.hash)}</span></span>
         <button type="button" class="btn-ghost sc-copy" data-sc="${x.hash}">Kopieren</button></div>`).join('')}
-    </div>
+      </div>
+    </details>
     <p class="set-group-footer">Diese Adressen öffnen die App direkt an der passenden Stelle – z. B. als Lesezeichen, auf Android/Desktop als App-Verknüpfung (lange auf das App-Symbol drücken). Hinweis iPhone: Kurzbefehle-App und Links öffnen solche Adressen in Safari statt in der installierten App – dort nutzt du am besten „Beim Öffnen → Neuer Einsatz“.</p>    <div class="set-group-header">Links öffnen</div>
     <div class="set-group" role="radiogroup" aria-label="Links öffnen">
       <button type="button" class="set-row set-choice" role="radio" aria-checked="${dpLinkMode() === 'safari'}" data-dp-link="safari">
@@ -6532,7 +6600,7 @@ function settingsPageSpeicher(el, title) {
         <input type="checkbox" class="set-switch" id="about-icons-offline" ${iconsOfflineEnabled() ? 'checked' : ''}>
       </label>
     </div>
-    <p class="set-group-footer">Tipp: Unter „Daten &amp; Backup“ regelmäßig eine Sicherung exportieren.</p>`;
+    <p class="set-group-footer">Tipp: Unter „Sicherung“ regelmäßig eine Sicherung exportieren.</p>`;
   renderStorageOverview(el);
   el.querySelector('#about-icons-offline').addEventListener('change', async (e) => {
     const on = e.target.checked;
