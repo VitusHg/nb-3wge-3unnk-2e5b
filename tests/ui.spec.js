@@ -49,3 +49,15 @@ test('Präsentationsmodus liegt unter Darstellung, nicht in der Übersicht', asy
   await page.fill('#set-search', 'präsentation');
   await expect(page.locator('#settings-container .set-row:visible')).toHaveCount(1);
 });
+
+test('Einsatz-Ansicht: Notiz ist aufgeklappt und lässt sich einklappen', async ({ page }) => {
+  const errors = await openApp(page);
+  await page.evaluate(() => openIncidentView('s1', 'i1'));
+  const card = page.locator('.iv-note-card');
+  await expect(card).toHaveAttribute('open', '');
+  await expect(card.locator('.iv-note')).toContainText('Notiz eins');
+  await card.locator('summary').click();
+  await expect(card).not.toHaveAttribute('open', '');
+  await expect(card.locator('summary small')).toBeVisible();
+  noErrors(errors);
+});

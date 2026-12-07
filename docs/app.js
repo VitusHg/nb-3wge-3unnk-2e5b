@@ -1839,7 +1839,7 @@ function renderIncidentView() {
     + (Object.keys(inc.times || {}).length ? group('Zeiten', [incTimesViewHtml(inc.times)]) : '')
     + (inc.from || inc.to ? group('Transport', [`<div class="iv-route"><span><i class="route-dot is-from"></i>${inc.from ? `<span class="crew-link" role="button" data-place="${escHtml(inc.from)}">${escHtml(inc.from)}</span>` : '—'}</span><span><i class="route-dot is-to"></i>${inc.to ? `<span class="crew-link" role="button" data-place="${escHtml(inc.to)}">${escHtml(inc.to)}</span>` : '—'}</span></div>`, `<button type="button" class="iv-jump" data-ff-svc="${escHtml(svc.id)}" data-ff-inc="${escHtml(inc.id)}">🛣️ ${inc.ff ? `Fernfahrt · ${inc.ff.km ? inc.ff.km + ' km' : 'Formular'}` : 'Fernfahrt abrechnen'}<span aria-hidden="true">›</span></button>`]) : '')
     + ((inc.links || []).length || (inc.press || []).length ? group('Medien & Berichte', [`<div class="press-list is-view">${pressViewHtml(inc.press || [])}${linksViewHtml(inc.links || [])}</div>`]) : '')
-    + (inc.note ? group('Notiz', [`<div class="iv-note">${linkifyHtml(inc.note)}</div>`]) : '')
+    + (inc.note ? group('Notiz', [`<details class="press-view iv-note-card" open><summary><span class="press-ic" aria-hidden="true">📝</span><span class="press-st"><b>Notiz</b><small>${escHtml(shortNote(inc.note, 90))}</small></span></summary><div class="iv-note press-text">${linkifyHtml(inc.note)}</div></details>`]) : '')
     + (svc.isSeg
       ? group('SEG', [
         row('Zeitraum', escHtml(svcWhen || '—')),
@@ -6233,7 +6233,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 211;
+const APP_VERSION = 212;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',

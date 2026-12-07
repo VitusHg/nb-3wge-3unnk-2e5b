@@ -5132,3 +5132,8 @@ a.press-view.media-link .press-st { flex: 1; min-width: 0; }
 .press-view.is-press { box-shadow: inset 3px 0 0 #0a84ff; }
 .press-view.is-lead:not(.is-full) .press-text { max-height: 9.5em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 60%, transparent); mask-image: linear-gradient(#000 60%, transparent); }
 .press-more { display: block; margin: 0 12px 4px; padding: 4px 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+
+/* Einsatz-Ansicht: Notiz als einklappbare Karte wie die Berichte */
+.iv-note-card { box-shadow: inset 3px 0 0 #ffd60a; }
+.iv-note-card[open] .press-st small { display: none; }
+.iv-note-card .iv-note.press-text { padding: 2px 14px 12px; white-space: pre-wrap; }
