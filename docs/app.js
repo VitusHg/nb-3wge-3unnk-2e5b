@@ -366,6 +366,9 @@ function normalizeState(s) {
       inc.from = txt(inc.from);
       inc.to = txt(inc.to);
       inc.links = objList(inc.links).map((l) => ({ url: txt(l.url), name: txt(l.name) })).filter((l) => /^https?:\/\//i.test(l.url));
+      // Presseaussendungen (gesicherter Text – die Seiten verschwinden nach ca. 2 Wochen)
+      const pr = objList(inc.press).map(pressClean).filter(Boolean);
+      if (pr.length) inc.press = pr; else delete inc.press;
     });
   });
   return s;
@@ -729,7 +732,7 @@ const PORTAL_NAMES = {
   'kleinezeitung.at': 'Kleine Zeitung', '5min.at': '5 Minuten', 'krone.at': 'Kronen Zeitung', 'noen.at': 'NÖN', 'meinbezirk.at': 'MeinBezirk',
   'heute.at': 'Heute', 'oe24.at': 'oe24', 'derstandard.at': 'Der Standard', 'diepresse.com': 'Die Presse', 'kurier.at': 'Kurier', 'puls24.at': 'PULS 24',
   'bvz.at': 'BVZ', 'nachrichten.at': 'OÖN', 'sn.at': 'Salzburger Nachrichten', 'tt.com': 'Tiroler Tageszeitung', 'vol.at': 'VOL.AT', 'feuerwehr.at': 'ÖBFV',
-  'facebook.com': 'Facebook', 'instagram.com': 'Instagram', 'youtube.com': 'YouTube',
+  'polizei.gv.at': 'Polizei', 'facebook.com': 'Facebook', 'instagram.com': 'Instagram', 'youtube.com': 'YouTube',
 };
 const umlautize = (w) => w.replace(/ae/g, 'ä').replace(/oe/g, 'ö').replace(/ue/g, 'ü');
 const capWords = (s) => s.split(/[-_.]+/).filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join(' ');
@@ -749,6 +752,114 @@ function portalName(url) {
   if (fw) return 'FF ' + capWords(umlautize(fw[1]));
   return capWords(label);
 }
+// ── Presseaussendungen der Polizei ─────────────────────────────────────────
+/** Adresse einer Presseaussendung auf polizei.gv.at? */
+function isPressUrl(u) {
+  try { const t = new URL(String(u || '').trim()); return t.protocol === 'https:' && /^(www\.)?polizei\.gv\.at$/i.test(t.hostname) && /^\/[a-z]{2,5}\/presse\/aussendungen\//.test(t.pathname) && !!t.searchParams.get('prid'); } catch (_) { return false; }
+}
+/** Ein gespeicherter Pressetext → bereinigt oder null. */
+function pressClean(x) {
+  if (!x || typeof x !== 'object') return null;
+  const s = (v, n) => (typeof v === 'string' ? v.replace(/\r\n?/g, '\n').trim().slice(0, n) : '');
+  const o = { id: x.id ? String(x.id) : uid(), url: /^https:\/\//i.test(x.url || '') ? s(x.url, 600) : '', title: s(x.title, 300), date: s(x.date, 40), text: s(x.text, 40000), at: Number(x.at) || 0 };
+  return o.title || o.text ? o : null;
+}
+/** Text einer Aussendung über den eigenen Worker laden (polizei.gv.at erlaubt keinen Abruf direkt aus dem Browser). */
+async function pressFetch(url) {
+  const base = workerBase();
+  if (!base || !dpConfigured()) { const e = new Error('Automatisch laden geht über deinen Worker – dafür unter Einstellungen → Dienstplan verbinden.'); e.code = 'no_worker'; throw e; }
+  let res;
+  try { res = await fetch(base + '/presse?u=' + encodeURIComponent(url), { headers: { Authorization: 'Bearer ' + dpConfig().token }, cache: 'no-store' }); }
+  catch (_) { throw new Error('Worker nicht erreichbar – Text bitte selbst einfügen.'); }
+  let d = {};
+  try { d = await res.json(); } catch (_) {}
+  if (!res.ok) {
+    throw new Error(d.error === 'press_not_found' ? 'Aussendung nicht (mehr) online – Text bitte selbst einfügen.'
+      : d.error === 'not_found' ? 'Dein Worker kennt das noch nicht – bitte den Worker aktualisieren.'
+      : d.error === 'bad_url' ? 'Das ist keine Presseaussendung von polizei.gv.at.'
+      : 'Laden fehlgeschlagen' + (d.error ? ` (${d.error})` : '') + ' – Text bitte selbst einfügen.');
+  }
+  return { title: d.title || '', date: d.date || '', text: [d.lead, d.text].filter(Boolean).join('\n\n'), url: d.url || url };
+}
+// „Kopieren“ in der Einsatzansicht
+document.addEventListener('click', async (ev) => {
+  const b = ev.target.closest && ev.target.closest('[data-press-copy]');
+  if (!b) return;
+  ev.preventDefault();
+  const p = state.services.flatMap((s) => (s.incidents || []).flatMap((i) => i.press || [])).find((x) => x.id === b.dataset.pressCopy);
+  if (!p) return;
+  const t = [p.title, p.date ? 'Presseaussendung vom ' + p.date : '', p.text, p.url].filter(Boolean).join('\n\n');
+  try { await navigator.clipboard.writeText(t); toast('Text kopiert.', 'success', 1500); } catch (_) { toast('Kopieren nicht möglich.', 'error'); }
+});
+const PRESS_LAND = { bgld: 'Burgenland', ktn: 'Kärnten', noe: 'Niederösterreich', ooe: 'Oberösterreich', sbg: 'Salzburg', stmk: 'Steiermark', tirol: 'Tirol', vbg: 'Vorarlberg', wien: 'Wien' };
+/** „Polizei Steiermark“ aus der Adresse. */
+function pressSource(url) { try { const l = new URL(url).pathname.split('/')[1]; return 'Polizei' + (PRESS_LAND[l] ? ' ' + PRESS_LAND[l] : ''); } catch (_) { return 'Polizei'; } }
+function pressExcerpt(t, n = 140) { const x = String(t || '').replace(/\s+/g, ' ').trim(); return x.length > n ? x.slice(0, n - 1) + '…' : x; }
+/** Ansicht im Einsatz: aufklappbare Pressetexte. */
+function pressViewHtml(list) {
+  return list.map((p) => `<details class="press-view"><summary><span class="press-ic" aria-hidden="true">🚓</span><span class="press-st"><b>${escHtml(p.title || 'Presseaussendung')}</b><small>${escHtml([p.date, p.url ? pressSource(p.url) : 'selbst eingetragen'].filter(Boolean).join(' · '))}</small></span></summary>
+    <div class="press-text">${escHtml(p.text).replace(/\n/g, '<br>')}</div>
+    <div class="press-foot">${p.url ? `<a ${dpLinkAttrs(p.url)}>Original öffnen</a> <span>(meist nur ca. 2 Wochen online)</span>` : ''}<button type="button" class="press-copy" data-press-copy="${escHtml(p.id)}">Kopieren</button></div></details>`).join('');
+}
+/** Editor für eine Presseaussendung (Link laden oder Text selbst eingeben). done(entry|null, {deleted}) */
+function openPressEditor(entry, done, { autoLoad = false } = {}) {
+  const e = { ...(entry || {}) };
+  document.querySelectorAll('.press-ov').forEach((x) => x.remove());
+  const ov = document.createElement('div');
+  ov.className = 'dialog-overlay lp-ov press-ov'; ov.style.zIndex = '2300';
+  ov.innerHTML = `<div class="dialog-box lp-box press-box" style="--mc:#0a84ff">
+    <div class="lp-head"><span class="lp-ic">🚓</span><div class="lp-head-t"><h3>Presseaussendung</h3><span>Text sichern – die Seite verschwindet nach ca. 2 Wochen</span></div><button class="dialog-close lp-x" aria-label="Schließen">✕</button></div>
+    <div class="dialog-body lp-body">
+      <label class="fg-label" for="pr-url">Link (polizei.gv.at)</label>
+      <div class="press-urlrow"><input type="url" id="pr-url" placeholder="https://www.polizei.gv.at/…/presse/aussendungen/…" autocomplete="off" inputmode="url" value="${escHtml(e.url || '')}"><button type="button" class="btn-secondary" id="pr-load">Laden</button></div>
+      <p class="press-status" id="pr-status" hidden></p>
+      <label class="fg-label" for="pr-title">Titel</label>
+      <input type="text" id="pr-title" placeholder="z. B. Verkehrsunfall mit Personenschaden" value="${escHtml(e.title || '')}" autocomplete="off">
+      <label class="fg-label" for="pr-date">Datum</label>
+      <input type="text" id="pr-date" placeholder="TT.MM.JJJJ" value="${escHtml(e.date || '')}" autocomplete="off">
+      <label class="fg-label" for="pr-text">Text</label>
+      <textarea id="pr-text" class="ta-grow" rows="6" placeholder="Text der Aussendung – wird automatisch geladen oder hier hineinkopieren">${escHtml(e.text || '')}</textarea>
+    </div>
+    <div class="dialog-footer">${entry && entry.id ? '<button type="button" class="btn-danger" id="pr-del">Entfernen</button>' : ''}<button type="button" class="btn-primary" id="pr-save">Speichern</button></div>
+  </div>`;
+  document.body.appendChild(ov);
+  const $ = (id) => ov.querySelector('#' + id);
+  const status = (msg, kind = '') => { const st = $('pr-status'); st.hidden = !msg; st.textContent = msg || ''; st.className = 'press-status' + (kind ? ' is-' + kind : ''); };
+  const syncLoadBtn = () => { $('pr-load').disabled = !isPressUrl($('pr-url').value); };
+  const close = () => { ov.classList.add('closing'); setTimeout(() => ov.remove(), 200); };
+  const load = async () => {
+    const u = $('pr-url').value.trim();
+    if (!isPressUrl(u)) { status('Das ist keine Presseaussendung von polizei.gv.at.', 'err'); return; }
+    const b = $('pr-load'); b.disabled = true; b.textContent = 'Lädt …'; status('Lade Text über deinen Worker …');
+    try {
+      const d = await pressFetch(u);
+      if (!ov.isConnected) return;
+      const hasOwn = $('pr-text').value.trim() && $('pr-text').value.trim() !== (e.text || '').trim();
+      if (hasOwn && !confirm('Den eingegebenen Text durch den geladenen ersetzen?')) { status(''); return; }
+      $('pr-title').value = d.title; $('pr-date').value = d.date; $('pr-text').value = d.text; $('pr-url').value = d.url;
+      autoGrowTa($('pr-text'));
+      status('✓ Geladen – mit „Speichern“ im Einsatz sichern.', 'ok');
+    } catch (err) { if (ov.isConnected) { status(err.message, 'err'); $('pr-text').focus({ preventScroll: true }); } }
+    finally { b.textContent = 'Laden'; syncLoadBtn(); }
+  };
+  $('pr-url').addEventListener('input', () => { syncLoadBtn(); status(''); });
+  $('pr-url').addEventListener('paste', () => setTimeout(() => { syncLoadBtn(); if (isPressUrl($('pr-url').value) && !$('pr-text').value.trim()) load(); }, 0));
+  $('pr-load').onclick = load;
+  ov.querySelector('.lp-x').onclick = close;
+  ov.addEventListener('click', (ev) => { if (ev.target === ov) close(); });
+  $('pr-save').onclick = () => {
+    const out = pressClean({ ...e, url: $('pr-url').value.trim(), title: $('pr-title').value, date: $('pr-date').value, text: $('pr-text').value, at: Date.now() });
+    if (!out) { status('Bitte Titel oder Text eingeben.', 'err'); $('pr-text').focus(); return; }
+    if (out.url && !/^https:\/\//i.test($('pr-url').value.trim())) out.url = '';
+    close(); done(out, {});
+  };
+  const del = $('pr-del');
+  if (del) del.onclick = () => { if (!confirm('Diese Presseaussendung entfernen?')) return; close(); done(null, { deleted: true }); };
+  syncLoadBtn();
+  autoGrowTa($('pr-text'));
+  if (autoLoad && isPressUrl(e.url)) load(); else if (!e.url) $('pr-url').focus({ preventScroll: true });
+}
+
 function faviconUrl(url) {
   try { return 'https://icons.duckduckgo.com/ip3/' + new URL(url).hostname + '.ico'; } catch (_) { return ''; }
 }
@@ -1522,6 +1633,7 @@ function renderIncidentView() {
     + (Object.keys(inc.times || {}).length ? group('Zeiten', [incTimesViewHtml(inc.times)]) : '')
     + (inc.from || inc.to ? group('Transport', [`<div class="iv-route"><span><i class="route-dot is-from"></i>${inc.from ? `<span class="crew-link" role="button" data-place="${escHtml(inc.from)}">${escHtml(inc.from)}</span>` : '—'}</span><span><i class="route-dot is-to"></i>${inc.to ? `<span class="crew-link" role="button" data-place="${escHtml(inc.to)}">${escHtml(inc.to)}</span>` : '—'}</span></div>`, `<button type="button" class="iv-jump" data-ff-svc="${escHtml(svc.id)}" data-ff-inc="${escHtml(inc.id)}">🛣️ ${inc.ff ? `Fernfahrt · ${inc.ff.km ? inc.ff.km + ' km' : 'Formular'}` : 'Fernfahrt abrechnen'}<span aria-hidden="true">›</span></button>`]) : '')
     + ((inc.links || []).length ? group('Berichte & Links', [`<div class="inc-links is-view">${inc.links.map((l) => linkChipHtml(l, false)).join('')}</div>`]) : '')
+    + ((inc.press || []).length ? group(inc.press.length === 1 ? 'Presseaussendung' : 'Presseaussendungen', [`<div class="press-list is-view">${pressViewHtml(inc.press)}</div>`]) : '')
     + (inc.note ? group('Notiz', [`<div class="iv-note">${linkifyHtml(inc.note)}</div>`]) : '')
     + (svc.isSeg
       ? group('SEG', [
@@ -1614,7 +1726,7 @@ function searchIncidents(q) {
       const kz = inc.statKz ? STATKZ_MAP.get(String(inc.statKz)) || '' : '';
       const p = inc.pzc || {};
       const hasNaca = inc.naca !== null && inc.naca !== undefined && inc.naca !== '';
-      const fields = [inc.alarmCode, inc.note, ea, kz, p.diag, pzcDiagnosis(p.diag), hasNaca ? `naca ${inc.naca}` : '', (inc.extraVehicles || []).join(' '), svc.isSeg ? svc.location : '', inc.from, inc.to, (inc.links || []).map((l) => l.name).join(' ')];
+      const fields = [inc.alarmCode, inc.note, ea, kz, p.diag, pzcDiagnosis(p.diag), hasNaca ? `naca ${inc.naca}` : '', (inc.extraVehicles || []).join(' '), svc.isSeg ? svc.location : '', inc.from, inc.to, ...(inc.press || []).flatMap((x) => [x.title, x.text]), (inc.links || []).map((l) => l.name).join(' ')];
       if (fields.some((f) => f && String(f).toLowerCase().includes(q))) hits.push({ svc, inc });
     }
   }
@@ -2141,11 +2253,27 @@ function openIncidentDialog(serviceId, incidentId, opts = {}) {
 // ── Zeiten / Start→Ziel / Links im Einsatz-Formular ────────────────────────
 let incTimes = {};
 let incLinks = [];
+let incPress = [];
+function renderIncPress() {
+  const box = document.getElementById('inc-press');
+  if (!box) return;
+  box.innerHTML = incPress.map((p, i) => `<button type="button" class="press-card" data-press-i="${i}"><span class="press-ic" aria-hidden="true">🚓</span><span class="press-st"><b>${escHtml(p.title || 'Presseaussendung')}</b><small>${escHtml(p.date || '')}${p.date ? ' · ' : ''}${escHtml(pressExcerpt(p.text, 90))}</small></span><span class="set-row-chev">›</span></button>`).join('');
+  box.querySelectorAll('[data-press-i]').forEach((b) => b.addEventListener('click', () => {
+    const i = +b.dataset.pressI;
+    openPressEditor(incPress[i], (out, { deleted }) => { if (deleted) incPress.splice(i, 1); else if (out) incPress[i] = out; renderIncPress(); });
+  }));
+}
+function addIncPress(seed, opts) {
+  openPressEditor(seed, (out) => { if (!out) return; const j = out.url ? incPress.findIndex((x) => x.url === out.url) : -1; if (j >= 0) incPress[j] = { ...out, id: incPress[j].id }; else incPress.push(out); renderIncPress(); setIncSection('links', true); }, opts);
+}
 let routeLastField = null;
 function setupIncExtras(inc) {
   incTimes = { ...((inc && inc.times) || {}) };
   incTimeSel = null;
   incLinks = ((inc && inc.links) || []).map((l) => ({ ...l }));
+  incPress = ((inc && inc.press) || []).map((p) => ({ ...p }));
+  renderIncPress();
+  document.getElementById('btn-press-add').onclick = () => addIncPress({});
   renderIncTimes();
   // Start → Ziel
   const from = document.getElementById('inc-from'), to = document.getElementById('inc-to');
@@ -2177,6 +2305,8 @@ function setupIncExtras(inc) {
   const add = () => {
     const v = url.value.trim();
     if (!/^https?:\/\//i.test(v)) { toast('Bitte einen Link mit https:// einfügen.', 'info'); return; }
+    // Polizei-Presseaussendung: Text gleich sichern (die Seite ist nach ca. 2 Wochen weg)
+    if (incLinkEdit < 0 && isPressUrl(v)) { resetLinkForm(); addIncPress({ url: v }, { autoLoad: true }); return; }
     const entry = { url: v, name: name.value.trim() || portalName(v) };
     if (incLinkEdit >= 0 && incLinks[incLinkEdit]) incLinks[incLinkEdit] = entry;
     else if (!incLinks.some((l) => l.url === v)) incLinks.push(entry);
@@ -2187,7 +2317,7 @@ function setupIncExtras(inc) {
   url.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } };
   renderIncLinks();
   // Start/Ziel und Links nur aufgeklappt, wenn etwas drinsteht
-  setIncSection('links', incLinks.length > 0);
+  setIncSection('links', incLinks.length > 0 || incPress.length > 0);
 }
 function setIncSection(name, open) {
   const sec = document.querySelector(`.inc-sec[data-sec="${name}"]`);
@@ -2577,7 +2707,7 @@ function saveIncident() {
   if (einsatzart === null) { toast('Unbekannte Einsatzart – bitte ID prüfen oder über die Suche wählen.', 'error'); document.getElementById('inc-einsatzart').focus(); return; }
   if (statKz === null) { toast('Unbekannte Statistikkennzahl – bitte ID prüfen oder über die Suche wählen.', 'error'); document.getElementById('inc-statkz').focus(); return; }
   const fields = { alarmCode: keyword, lights: incLights, note, pzc: { diag, age, prio }, naca: nacaVal, einsatzart, statKz, extraVehicles: [...incExtraVehicles],
-    times: { ...incTimes }, from: document.getElementById('inc-from').value.trim(), to: document.getElementById('inc-to').value.trim(), links: incLinks.map((l) => ({ ...l })) };
+    times: { ...incTimes }, from: document.getElementById('inc-from').value.trim(), to: document.getElementById('inc-to').value.trim(), links: incLinks.map((l) => ({ ...l })), press: incPress.map((p) => ({ ...p })) };
   // halb eingegebener Link: mitnehmen statt verlieren
   const pendingUrl = document.getElementById('inc-link-url').value.trim();
   if (/^https?:\/\//i.test(pendingUrl) && !fields.links.some((l) => l.url === pendingUrl)) fields.links.push({ url: pendingUrl, name: document.getElementById('inc-link-name').value.trim() || portalName(pendingUrl) });
@@ -5582,7 +5712,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 202;
+const APP_VERSION = 203;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',
@@ -7402,7 +7532,8 @@ function toCompatExport() {
         from: inc.from || '',
         to: inc.to || '',
         links: inc.links || [],
-        ...(inc.ff ? { ff: inc.ff } : {})
+        ...(inc.ff ? { ff: inc.ff } : {}),
+        ...(inc.press && inc.press.length ? { press: inc.press } : {})
       }))
     }))
   };
@@ -7442,7 +7573,8 @@ function fromCompatibleImport(data) {
       from: m.from || '',
       to: m.to || '',
       links: m.links || [],
-      ...(m.ff && typeof m.ff === 'object' ? { ff: m.ff } : {})
+      ...(m.ff && typeof m.ff === 'object' ? { ff: m.ff } : {}),
+      ...(Array.isArray(m.press) ? { press: m.press } : {})
     })).sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || '')) : []
   }));
   saveState();
