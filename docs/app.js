@@ -1505,7 +1505,7 @@ const ICON_EDIT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L
 const ICON_NOTE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h8.5L19 8v12a.5.5 0 0 1-.5.5h-12A.5.5 0 0 1 6 20z"/><path d="M14 3.5V8h4.5M9 12h6M9 15.5h4"/></svg>';
 const ICON_DELETE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>';
 
-function incidentRowHtml(svc, inc) {
+function incidentRowHtml(svc, inc, opts = {}) {
   const sub = [];
   if (inc.einsatzart) sub.push(EINSATZART_MAP.get(String(inc.einsatzart)) || `EA ${inc.einsatzart}`);
   if (inc.statKz) sub.push(STATKZ_MAP.get(String(inc.statKz)) || `KZ ${inc.statKz}`);
@@ -1517,8 +1517,9 @@ function incidentRowHtml(svc, inc) {
   return `<div class="inc-row${inc.lights ? ' lights-on' : ''}" ${ids} role="button" tabindex="0" aria-label="${name} ansehen">
     <span class="inc-row-dot" title="${inc.lights ? 'Mit Blaulicht' : 'Ohne Blaulicht'}"></span>
     <div class="inc-row-main">
-      <div class="inc-row-title">${inc.favorite ? '<span class="inc-row-fav" title="Favorit">★</span>' : ''}${escHtml(inc.alarmCode || '—')}</div>
+      <div class="inc-row-title">${inc.favorite ? '<span class="inc-row-fav" title="Markiert">★</span>' : ''}${escHtml(inc.alarmCode || '—')}</div>
       ${sub.length ? `<div class="inc-row-sub">${escHtml(sub.join(' · '))}</div>` : ''}
+      ${opts.media ? incMediaLine(inc) : ''}
       ${inc.note ? `<div class="inc-row-note" title="Notiz">${ICON_NOTE}<span>${escHtml(inc.note.replace(/\s+/g, ' '))}</span></div>` : ''}
     </div>
     <div class="inc-row-actions">
@@ -1527,6 +1528,20 @@ function incidentRowHtml(svc, inc) {
       <button type="button" class="inc-act inc-act-del" data-act="delete" ${ids} title="Löschen" aria-label="${name} löschen">${ICON_DELETE}</button>
     </div>
   </div>`;
+}
+
+/** Kurzzeile für Highlights: welche Medienberichte/Presseaussendungen gespeichert sind. */
+function incMediaLine(inc) {
+  const parts = [];
+  (inc.press || []).forEach((p) => parts.push(`🚓 ${p.title || pressSource(p.url) || 'Presseaussendung'}`));
+  (inc.links || []).forEach((l) => {
+    let host = '';
+    try { host = new URL(l.url).hostname.replace(/^www\./, ''); } catch (_) { /* egal */ }
+    parts.push(`📰 ${l.name || host || 'Link'}`);
+  });
+  if (!parts.length) return '';
+  const more = parts.length > 2 ? ` · +${parts.length - 2}` : '';
+  return `<div class="inc-row-media">${escHtml(parts.slice(0, 2).join(' · ') + more)}</div>`;
 }
 
 function bindIncidentRows(root) {
@@ -1595,7 +1610,7 @@ function renderIncidentView() {
       <div class="iv-hero-sub">${inc.lights ? '<span class="iv-badge iv-badge-blue">Blaulicht</span>' : '<span class="iv-badge">Ohne Blaulicht</span>'}</div>
     </div>
     <button type="button" id="btn-iv-fav" class="iv-fav${inc.favorite ? ' active' : ''}" aria-pressed="${inc.favorite ? 'true' : 'false'}"
-      title="${inc.favorite ? 'Aus Favoriten entfernen' : 'Zu Favoriten hinzufügen'}" aria-label="${inc.favorite ? 'Aus Favoriten entfernen' : 'Zu Favoriten hinzufügen'}">${inc.favorite ? '★' : '☆'}</button>
+      title="${inc.favorite ? 'Markierung entfernen' : 'Mit Stern markieren (Highlights)'}" aria-label="${inc.favorite ? 'Markierung entfernen' : 'Mit Stern markieren (Highlights)'}">${inc.favorite ? '★' : '☆'}</button>
   </div>`;
 
   const ea = inc.einsatzart ? escHtml(kennzahlLabel(EINSATZART_MAP, inc.einsatzart)) : missing;
@@ -1680,7 +1695,7 @@ function toggleFavorite(svcId, incId) {
   inc.favorite = !inc.favorite;
   saveState();
   refreshIncidentViews();
-  toast(inc.favorite ? 'Zu Favoriten hinzugefügt.' : 'Aus Favoriten entfernt.', 'success', 1600);
+  toast(inc.favorite ? 'Markiert – zu finden unter Highlights.' : 'Markierung entfernt.', 'success', 1600);
 }
 
 /** Alle Ansichten neu zeichnen, die Einsätze zeigen. */
@@ -1692,7 +1707,7 @@ function refreshIncidentViews() {
   if (activeTab === 'home') renderHome().catch(() => {});
 }
 
-// ── Favoriten (Unterseite des Tagebuchs) ──────────────────────────────────
+// ── Highlights (Unterseite des Tagebuchs): Stern-Markierungen + Medien ──────────────────────────────────
 function favoriteIncidents() {
   const list = [];
   state.services.forEach((svc) => (svc.incidents || []).forEach((inc) => { if (inc.favorite) list.push({ svc, inc }); }));
@@ -1821,37 +1836,64 @@ function svcWhenText(svc) {
 
 function updateFavoritesEntry() {
   const el = document.getElementById('fav-entry-count');
-  if (el) el.textContent = String(favoriteIncidents().length);
+  if (el) el.textContent = String(new Set([...favoriteIncidents(), ...mediaIncidents()].map((x) => x.inc)).size);
 }
 
+/** Einsätze mit gespeicherten Medienberichten (Links) oder Presseaussendungen. */
+function mediaIncidents() {
+  const list = [];
+  state.services.forEach((svc) => (svc.incidents || []).forEach((inc) => {
+    if ((inc.links || []).length || (inc.press || []).length) list.push({ svc, inc });
+  }));
+  return list.sort((a, b) => (b.svc.startAt || '').localeCompare(a.svc.startAt || '')
+    || (b.inc.createdAt || '').localeCompare(a.inc.createdAt || ''));
+}
+
+const HL_KEY = 'etb_hl_view';
 function renderFavorites() {
   const container = document.getElementById('favoriten-container');
   if (!container) return;
   const favs = favoriteIncidents();
-  if (!favs.length) {
-    container.innerHTML = `<div class="fav-empty">
-      <div class="fav-empty-star">☆</div>
-      <div class="fav-empty-title">Noch keine Favoriten</div>
-      <div class="fav-empty-text">Öffne einen Einsatz und tippe auf den Stern, um ihn hier zu sammeln.</div>
+  const media = mediaIncidents();
+  let view = 'fav';
+  try { if (localStorage.getItem(HL_KEY) === 'media') view = 'media'; } catch (_) { /* egal */ }
+  const seg = `<div class="seg-control hl-seg" role="tablist">
+      <button type="button" role="tab" data-hl="fav" class="${view === 'fav' ? 'active' : ''}" aria-selected="${view === 'fav'}">★ Markiert · ${favs.length}</button>
+      <button type="button" role="tab" data-hl="media" class="${view === 'media' ? 'active' : ''}" aria-selected="${view === 'media'}">📰 Medien &amp; Presse · ${media.length}</button>
     </div>`;
-    return;
+  const list = view === 'fav' ? favs : media;
+  let body;
+  if (!list.length) {
+    body = view === 'fav'
+      ? `<div class="fav-empty"><div class="fav-empty-star">☆</div>
+          <div class="fav-empty-title">Noch nichts markiert</div>
+          <div class="fav-empty-text">Öffne einen Einsatz und tippe auf den Stern, um ihn hier zu sammeln.</div></div>`
+      : `<div class="fav-empty"><div class="fav-empty-star">📰</div>
+          <div class="fav-empty-title">Noch keine Medienberichte</div>
+          <div class="fav-empty-text">Sobald du bei einem Einsatz unter „Berichte &amp; Links“ einen Medienbericht oder eine Presseaussendung speicherst, erscheint er hier.</div></div>`;
+  } else {
+    // nach Dienst gruppieren (Reihenfolge: neueste Dienste zuerst)
+    const groups = [];
+    list.forEach(({ svc, inc }) => {
+      let g = groups.find((x) => x.svc === svc);
+      if (!g) { g = { svc, incs: [] }; groups.push(g); }
+      g.incs.push(inc);
+    });
+    body = groups.map(({ svc, incs }) => {
+      const d = parseLocalDt(svc.startAt);
+      const date = d ? d.toLocaleDateString('de-AT', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' }) : '—';
+      const title = [date, svc.isSeg ? 'SEG' : svc.vehicle].filter(Boolean).join(' · ');
+      return `<div class="fav-group">
+        <div class="iv-group-title">${escHtml(title)}</div>
+        <div class="inc-list">${incs.map((inc) => incidentRowHtml(svc, inc, { media: view === 'media' })).join('')}</div>
+      </div>`;
+    }).join('');
   }
-  // nach Dienst gruppieren (Reihenfolge: neueste Dienste zuerst)
-  const groups = [];
-  favs.forEach(({ svc, inc }) => {
-    let g = groups.find((x) => x.svc === svc);
-    if (!g) { g = { svc, incs: [] }; groups.push(g); }
-    g.incs.push(inc);
-  });
-  container.innerHTML = groups.map(({ svc, incs }) => {
-    const d = parseLocalDt(svc.startAt);
-    const date = d ? d.toLocaleDateString('de-AT', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' }) : '—';
-    const title = [date, svc.isSeg ? 'SEG' : svc.vehicle].filter(Boolean).join(' · ');
-    return `<div class="fav-group">
-      <div class="iv-group-title">${escHtml(title)}</div>
-      <div class="inc-list">${incs.map((inc) => incidentRowHtml(svc, inc)).join('')}</div>
-    </div>`;
-  }).join('');
+  container.innerHTML = seg + body;
+  container.querySelectorAll('[data-hl]').forEach((b) => b.addEventListener('click', () => {
+    try { localStorage.setItem(HL_KEY, b.dataset.hl); } catch (_) { /* egal */ }
+    renderFavorites();
+  }));
   bindIncidentRows(container);
 }
 
@@ -5712,7 +5754,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 203;
+const APP_VERSION = 204;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',
@@ -7306,7 +7348,7 @@ function resetSections() {
   const favCount = favoriteIncidents().length;
   return [
     { id: 'services', icon: '📋', label: 'Dienste, Einsätze & SEG', count: `${state.services.length} · ${incCount}`, run: () => { state.services = []; selectedServiceId = null; } },
-    { id: 'favorites', icon: '★', label: 'Nur Favoriten-Markierungen', count: favCount, run: () => state.services.forEach((s) => (s.incidents || []).forEach((i) => { i.favorite = false; })) },
+    { id: 'favorites', icon: '★', label: 'Nur Stern-Markierungen', count: favCount, run: () => state.services.forEach((s) => (s.incidents || []).forEach((i) => { i.favorite = false; })) },
     { id: 'profile', icon: '👤', label: 'Profil (Anzeigename)', run: () => { state.profile = { displayName: '' }; } },
     { id: 'calendar', icon: '📅', label: 'Dienstplan-Verbindung & Zwischenspeicher', run: () => { lsSet(DP_WORKER_KEY, ''); lsSet(DP_TOKEN_KEY, ''); lsSet(LEGACY_ICS_KEY, ''); invalidateIcsCache(); } },
     { id: 'dienststellen', icon: '🏢', label: 'Dienststellen', count: (state.dienststellen || []).length, run: () => { state.dienststellen = []; } },
@@ -9145,7 +9187,7 @@ function computeBadges() {
     count('lights100', '🚨', 'Tatütata', '100 Einsätze mit Sonderrechten', lightsArr, 100, 2),
     count('weekend20', '🎉', 'Wochenend-Krieger:in', '20 Dienste am Wochenende', weekend, 20, 2),
     count('notes25', '✍️', 'Chronist:in', '25 Einsätze mit Notiz', notes, 25, 1),
-    count('fav10', '⭐', 'Sammler:in', '10 Favoriten', favs, 10, 1),
+    count('fav10', '⭐', 'Sammler:in', '10 Stern-Markierungen', favs, 10, 1),
     count('doc50', '📑', 'Dokumentations-Profi', '50 Einsätze mit NACA, Einsatzart, Statistikkennzahl und PZC', fullDoc, 50, 3),
     once('seg1', '📟', 'Einspringer:in', 'Erster SEG-Einsatz – aus der Freizeit alarmiert', segs[0], 1),
     once('manv', '🆘', 'Großschadenslage', 'Einsatz mit MANV-Stichwort', incs.find((x) => /manv/i.test(x.inc.alarmCode || '')), 3),
@@ -9444,7 +9486,7 @@ function buildStorySlides(r) {
   if (r.favList.length) {
     const f = pickRich(r.favList);
     const ea = f.inc.einsatzart ? EINSATZART_MAP.get(String(f.inc.einsatzart)) : '';
-    pool.push({ bg: 'st-bg-8', html: `<div class="st-kicker">Aus deinen Favoriten</div><div class="st-emoji">⭐</div>
+    pool.push({ bg: 'st-bg-8', html: `<div class="st-kicker">Aus deinen Highlights</div><div class="st-emoji">⭐</div>
       <h2 class="st-title">${escHtml(f.inc.alarmCode || 'Einsatz')}</h2>
       <p class="st-text">${escHtml(fmtDay(f.svc))}${f.svc.vehicle ? ' · ' + escHtml(f.svc.vehicle) : ''}</p>
       ${ea ? `<p class="st-text">${escHtml(ea)}</p>` : ''}
@@ -10241,7 +10283,7 @@ function openStoryIncCard(svcId, incId) {
     ea ? `<span class="st-card-chip">${escHtml(ea)}</span>` : '',
     kz ? `<span class="st-card-chip">${escHtml(kz)}</span>` : '',
     p.age ? `<span class="st-card-chip">👤 ${escHtml(String(p.age))} J.</span>` : '',
-    inc.favorite ? '<span class="st-card-chip is-gold">★ Favorit</span>' : '',
+    inc.favorite ? '<span class="st-card-chip is-gold">★ Markiert</span>' : '',
   ].filter(Boolean).join('');
   const ov = document.createElement('div');
   ov.className = 'st-card-ov';
@@ -12819,7 +12861,7 @@ if ('serviceWorker' in navigator) {
 const TAB_ROOT = { favoriten: 'dienste' };
 const TAB_TITLES = {
   home: 'Start', dienste: 'Tagebuch', statistik: 'Statistik',
-  dienstplan: 'Dienstplan', favoriten: 'Favoriten', einstellungen: 'Einstellungen',
+  dienstplan: 'Dienstplan', favoriten: 'Highlights', einstellungen: 'Einstellungen',
 };
 let navAnimating = false;
 let serviceListScrollTop = 0;

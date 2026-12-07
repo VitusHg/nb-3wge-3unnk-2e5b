@@ -5024,3 +5024,8 @@ html.praes #btn-place-map { display: none !important; }
 .press-status { margin: 2px 0 0; font-size: 13px; color: var(--text2); }
 .press-status.is-ok { color: #34c759; }
 .press-status.is-err { color: var(--danger, #ff3b30); }
+
+/* Highlights: Umschalter + Medienzeile */
+.hl-seg { max-width: 520px; }
+.hl-seg button { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.inc-row-media { font-size: 13px; color: var(--text2); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
