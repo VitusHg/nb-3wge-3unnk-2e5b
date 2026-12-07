@@ -186,6 +186,36 @@ const BRIEFCASE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 2
   <rect x="10.5" y="13.5" width="3" height="3" rx="1" fill="rgba(255,255,255,.3)"/>
 </svg>`;
 
+// ── Präsentationsmodus (./?praesentation bzw. ./praesentation/) ────────────
+// Gleiche App, gleiche Daten – nur Einsatzzeiten und Transport (Start/Ziel,
+// Fernfahrt) sind komplett ausgeblendet: nicht erfassbar und in keiner
+// Auswertung. Sie werden dafür beim Laden aus dem Arbeitsstand genommen und beim
+// Speichern, Sync und Export unverändert wieder eingesetzt – es geht nichts verloren.
+const PRAES = /[?&]praesentation\b/.test(location.search);
+const praesHidden = new Map(); // Einsatz-ID → { times, from, to, ff }
+/** Zeiten/Transport aus einem Zustand nehmen. reset: kompletter neuer Stand (Laden, Sync, anderes Fenster). */
+function praesStrip(s, reset) {
+  if (!PRAES || !s || !Array.isArray(s.services)) return s;
+  if (reset) praesHidden.clear();
+  s.services.forEach((svc) => (svc.incidents || []).forEach((inc) => {
+    const h = { times: inc.times || {}, from: inc.from || '', to: inc.to || '' };
+    if (inc.ff) h.ff = inc.ff;
+    if (Object.keys(h.times).length || h.from || h.to || h.ff) praesHidden.set(inc.id, h);
+    inc.times = {}; inc.from = ''; inc.to = ''; delete inc.ff;
+  }));
+  return s;
+}
+/** Vollständiger Zustand zum Speichern/Sichern: ausgeblendete Felder wieder einsetzen
+ *  (was hier neu erfasst wird, bekommt nie Zeiten oder Transport). */
+function praesFull(s) {
+  if (!PRAES || !s || !Array.isArray(s.services)) return s;
+  return { ...s, services: s.services.map((svc) => ({ ...svc, incidents: (svc.incidents || []).map((inc) => {
+    const h = praesHidden.get(inc.id), o = { ...inc, times: h ? h.times : {}, from: h ? h.from : '', to: h ? h.to : '' };
+    if (h && h.ff) o.ff = h.ff; else delete o.ff;
+    return o;
+  }) })) };
+}
+
 // ── State ──────────────────────────────────────────────────────────────────
 let state = loadState();
 let activeTab = 'home';
@@ -220,7 +250,7 @@ let svcColleagues = [];
 function loadState() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) return normalizeState(JSON.parse(raw));
+    if (raw) return praesStrip(normalizeState(JSON.parse(raw)), true);
   } catch (_) {}
   return defaultState();
 }
@@ -356,7 +386,7 @@ function toDisplayName(v) {
 let saveErrorShownAt = 0;
 function saveState() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(praesFull(state)));
     checkNewBadges();
     try { syncNoteChange(); } catch (_) { /* Sync noch nicht geladen */ }
     return true;
@@ -5542,7 +5572,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 199;
+const APP_VERSION = 200;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',
@@ -5653,7 +5683,7 @@ function renderSettings() {
       ${setRow({ icon: 'car', color: 'orange', title: 'Fahrzeuge &amp; Icons', value: `${cats.length} · ${vehicles.size}`, push: 'fahrzeuge' })}
       ${setRow({ icon: 'siren', color: 'green', title: 'Stichwörter &amp; PZC', value: `${(state.alarmCodes || []).length} · ${(state.pzcCodes || []).length}`, push: 'stichwoerter' })}
       ${setRow({ icon: 'building', color: 'blue', title: 'Dienststellen', value: abtRowValue(), push: 'dienststellen' })}
-      ${setRow({ icon: 'pin', color: 'teal', title: 'Orte &amp; Ziele', sub: 'Favoriten, Adressen für die Karte', value: String((state.places || []).length), push: 'orte' })}
+      ${PRAES ? '' : setRow({ icon: 'pin', color: 'teal', title: 'Orte &amp; Ziele', sub: 'Favoriten, Adressen für die Karte', value: String((state.places || []).length), push: 'orte' })}
     </div>
 
     <div class="set-group-header">Daten</div>
@@ -6495,9 +6525,14 @@ function settingsPageUeber(el, title) {
   const standalone = window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
   el.innerHTML = `${title}
     <div class="set-about">
-      <img src="icons/icon-192.png" alt="">
-      <h3>Einsatztagebuch</h3>
+      <img src="icons/${PRAES ? 'praes-' : ''}icon-192.png" alt="">
+      <h3>Einsatztagebuch${PRAES ? ' · Präsentation' : ''}</h3>
       <p>Version ${APP_VERSION} · ${APP_VERSION_DATE}</p>
+    </div>
+    <div class="set-group-header">Präsentationsmodus</div>
+    <div class="set-group">
+      <div class="set-row"><span class="set-row-text set-row-sub">${PRAES ? 'Du bist im Präsentationsmodus: Einsatzzeiten und Transport (Start, Ziel, Fernfahrt) sind ausgeblendet – beim Erfassen, im Tagebuch, in der Statistik und in den Stories. Gespeichert bleiben sie trotzdem (Sicherung und Sync enthalten alles).' : 'Gleiche App mit denselben Daten, aber ohne Einsatzzeiten und Transport (Start, Ziel, Fernfahrt) – zum Herzeigen. Lässt sich mit eigenem Symbol auf den Home-Bildschirm legen.'}</span></div>
+      <div class="set-row"><a class="btn-secondary" style="flex:1;text-align:center;text-decoration:none" href="${PRAES ? './' : './?praesentation'}">${PRAES ? 'Normale Ansicht öffnen' : 'Präsentationsmodus öffnen'}</a></div>
     </div>
     <div class="set-group">
       <div class="set-row"><span class="set-row-text set-row-title">Version</span><span class="set-row-value">${APP_VERSION}</span></div>
@@ -7249,7 +7284,7 @@ function toCompatExport() {
   return {
     exportedAt: new Date().toISOString(),
     user: state.profile.displayName || 'Privat',
-    shifts: state.services.map((svc) => ({
+    shifts: praesFull(state).services.map((svc) => ({
       shiftId: svc.id,
       startTime: svc.startAt || '',
       endTime: svc.endAt || '',
@@ -7280,7 +7315,8 @@ function toCompatExport() {
         times: inc.times || {},
         from: inc.from || '',
         to: inc.to || '',
-        links: inc.links || []
+        links: inc.links || [],
+        ...(inc.ff ? { ff: inc.ff } : {})
       }))
     }))
   };
@@ -7319,7 +7355,8 @@ function fromCompatibleImport(data) {
       times: m.times || {},
       from: m.from || '',
       to: m.to || '',
-      links: m.links || []
+      links: m.links || [],
+      ...(m.ff && typeof m.ff === 'object' ? { ff: m.ff } : {})
     })).sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || '')) : []
   }));
   saveState();
@@ -7442,7 +7479,7 @@ function openImportDialog(file) {
       } else if (Array.isArray(data.shifts)) {
         // legacy format — import directly
         fromCompatibleImport(data);
-        state = normalizeState(state); saveState();
+        state = praesStrip(normalizeState(state)); saveState();
         toast('Import erfolgreich: ' + state.services.length + ' Dienste geladen.', 'success', 4000);
         renderServiceList(); renderServiceDetail(); updateUserLabel(); renderSettings();
       } else {
@@ -7501,7 +7538,7 @@ function doSelectiveImport(data, chosen) {
     msgs.push(`${added} PZC-Codes`);
   }
 
-  state = normalizeState(state);   // importierte Daten wie beim Laden prüfen
+  state = praesStrip(normalizeState(state));   // importierte Daten wie beim Laden prüfen
   saveState();
   renderServiceList(); renderServiceDetail(); updateUserLabel(); renderSettings();
   toast('Import erfolgreich: ' + (msgs.length ? msgs.join(', ') : 'Nichts ausgewählt.'), 'success', 4500);
@@ -13117,7 +13154,7 @@ function initAppLifecycle() {
   window.addEventListener('storage', (e) => {
     if (e.key !== STORAGE_KEY || e.newValue === null) return;
     try {
-      state = normalizeState(JSON.parse(e.newValue));
+      state = praesStrip(normalizeState(JSON.parse(e.newValue)), true);
       if (selectedServiceId && !state.services.some((s) => s.id === selectedServiceId)) selectedServiceId = null;
       renderServiceList(); renderServiceDetail();
       refreshActiveView('sync');
@@ -13418,7 +13455,7 @@ function syncErrText(code, d = {}) {
 function syncCollect() {
   const ls = {};
   [...SETTINGS_EXPORT_KEYS, ...SYNC_EXTRA_LS].forEach((k) => { const v = lsGet(k); if (v) ls[k] = v; });
-  return { format: 'etb-sync-1', at: Date.now(), app: APP_VERSION, state, ls };
+  return { format: 'etb-sync-1', at: Date.now(), app: APP_VERSION, state: praesFull(state), ls };
 }
 async function syncEncrypt(obj) {
   const key = await syncKeyLoad();
@@ -13443,7 +13480,7 @@ function syncApply(obj) {
   if (!obj || obj.format !== 'etb-sync-1' || !obj.state) throw new Error('Unbekanntes Format.');
   syncApplying = true;
   try {
-    state = normalizeState(obj.state);
+    state = praesStrip(normalizeState(obj.state), true);
     saveState();
     Object.entries(obj.ls || {}).forEach(([k, v]) => { if ([...SETTINGS_EXPORT_KEYS, ...SYNC_EXTRA_LS].includes(k)) lsSet(k, v); });
     applyTheme(lsGet('etb_theme') || 'system');

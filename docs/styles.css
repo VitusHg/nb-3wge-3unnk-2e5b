@@ -4957,3 +4957,9 @@ textarea.ta-grow, .form-group .fg-field textarea.ta-grow { min-height: 6.6em; ma
 .ee-box .ms-actions { flex-wrap: wrap; }
 .ee-box .ee-set { margin-right: auto; }
 #ee-info { min-height: 1.3em; }
+
+/* ── Präsentationsmodus: Zeiten und Transport nicht erfassen ── */
+html.praes .inc-sec[data-sec="times"],
+html.praes .inc-sec[data-sec="route"],
+html.praes #btn-inc-next-time { display: none !important; }
+html.praes #btn-place-map { display: none !important; }

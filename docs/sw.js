@@ -4,7 +4,7 @@
 // Herkunft. Dieser Worker räumt deshalb NUR seine eigenen Caches
 // (Präfix „etb-cache-“) auf und fasst fremde Caches nie an.
 const CACHE_PREFIX = 'etb-cache-';
-const CACHE_NAME = CACHE_PREFIX + 'v199'; // = APP_VERSION in app.js
+const CACHE_NAME = CACHE_PREFIX + 'v200'; // = APP_VERSION in app.js
 // Fahrzeuggrafiken (fremde Adressen) dauerhaft auf dem Gerät – eigener Cache,
 // der bei App-Updates NICHT geleert wird. Aufräumen übernimmt die App.
 const ICON_CACHE = 'etb-icons';
@@ -21,6 +21,11 @@ const APP_SHELL = [
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/apple-touch-icon.png',
+  // Präsentationsmodus (./?praesentation – gleiche Seite, eigenes Symbol)
+  './manifest-praesentation.json',
+  './icons/praes-icon-192.png',
+  './icons/praes-icon-512.png',
+  './icons/praes-apple-touch-icon.png',
 ];
 
 self.addEventListener('message', (event) => {
@@ -100,11 +105,15 @@ self.addEventListener('fetch', (event) => {
   // Seitenaufruf: Netzwerk zuerst mit kurzem Zeitlimit (Updates kommen an),
   // offline bzw. im Funkloch sofort aus dem Cache.
   if (event.request.mode === 'navigate') {
+    // Einstieg ./praesentation/ → gleiche App im Präsentationsmodus (auch offline)
+    if (/\/praesentation\/(index\.html)?$/.test(url.pathname)) { event.respondWith(Response.redirect(new URL('../?praesentation', url).href, 302)); return; }
+    // nur die App-Seite selbst als Offline-Kopie ablegen
+    const isShell = url.pathname === new URL(self.registration.scope).pathname || url.pathname.endsWith('/index.html');
     event.respondWith(
       caches.open(CACHE_NAME).then((cache) =>
         fetchWithTimeout(event.request, 3000)
           .then((res) => {
-            if (res && res.ok) cache.put('./index.html', res.clone());
+            if (res && res.ok && isShell) cache.put('./index.html', res.clone());
             return res;
           })
           .catch(() => cache.match('./index.html').then((c) => c || cache.match('./')))
