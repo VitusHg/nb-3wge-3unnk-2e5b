@@ -5149,3 +5149,33 @@ a.press-view.media-link .press-st { flex: 1; min-width: 0; }
 .cp-actions { flex-wrap: nowrap; }
 .cp-actions .cp-act { min-width: 0; padding: 10px 4px; }
 .cp-actions .cp-act span { text-align: center; line-height: 1.2; overflow-wrap: anywhere; }
+
+/* „Aus dem Portal“ – Übersicht */
+.ph-big { display: flex; align-items: center; gap: 14px; padding: 14px; border-radius: 16px; background: linear-gradient(135deg, #ff3b30, #c41e2a); color: #fff; text-decoration: none; margin-bottom: 10px; }
+.ph-big-ic { flex: none; width: 44px; height: 44px; border-radius: 12px; background: rgba(255, 255, 255, .2); display: flex; align-items: center; justify-content: center; }
+.ph-big-ic svg { width: 24px; height: 24px; stroke: #fff; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.ph-big-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.ph-big-t b { font-size: 16px; }
+.ph-big-t small { font-size: 13px; line-height: 1.35; opacity: .9; }
+.ph-go { flex: none; font-size: 18px; opacity: .8; }
+.ph-row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 11px 14px; border-radius: 14px; background: var(--fill); color: var(--text); border: none; font: inherit; text-align: left; margin-bottom: 4px; }
+.ph-row-link { cursor: pointer; }
+.ph-row-link .ph-go { color: var(--text3); }
+.ph-row-ic { flex: none; font-size: 22px; }
+.ph-row-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ph-row-t small { color: var(--text2); font-size: 13px; }
+.ph-row-btn { flex: none; padding: 7px 14px; }
+.ph-ov .cp-sub { margin-top: 14px; }
+.ph-list { border-radius: 14px; background: var(--fill); overflow: hidden; }
+.ph-plan { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 14px; border: none; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.ph-plan + .ph-plan { border-top: 0.5px solid var(--separator); }
+.ph-plan:active { background: var(--cell-pressed); }
+.ph-plan-d { flex: none; width: 86px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ph-plan:not(.is-next) .ph-plan-d { color: var(--text2); font-weight: 500; }
+.ph-plan-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ph-plan-t em { font-style: normal; font-size: 12px; color: var(--orange); margin-left: 4px; }
+.ph-plan-at { flex: none; font-size: 12px; color: var(--text3); }
+.ph-help { display: block; margin: 14px auto 0; border: none; background: none; color: var(--accent); font: inherit; font-size: 14px; cursor: pointer; }
+/* Briefkasten im Postfach */
+.ib-row.is-box .ib-ic { background: rgba(10, 132, 255, .16); font-size: 17px; }
+.ib-row.is-box .ib-type { color: #0a84ff; }

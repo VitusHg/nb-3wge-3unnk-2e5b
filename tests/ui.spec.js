@@ -62,23 +62,39 @@ test('Einsatz-Ansicht: Notiz ist aufgeklappt und lässt sich einklappen', async 
   noErrors(errors);
 });
 
-test('Briefkasten: automatische Prüfung zeigt nur einen Hinweis, Mitteilung öffnet den Import', async ({ page }) => {
+test('Briefkasten: automatische Prüfung landet im Postfach, Mitteilung öffnet den Import', async ({ page }) => {
   const errors = await openApp(page);
   await page.route('https://sync.test/**', (route) => {
     const p = new URL(route.request().url()).pathname;
-    const body = p === '/sync/box/info' ? { boxId: 'box12345' } : p === '/sync/box/list' ? { items: [{ id: 'm1', at: Date.now() }] } : {};
+    const body = p === '/sync/box/info' ? { boxId: 'box12345', count: 1 } : p === '/sync/box/list' ? { items: [{ id: 'm1', at: Date.now() }] } : {};
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
   });
   const r = await page.evaluate(async () => {
     lsSet('etb_sync_url', 'https://sync.test'); lsSet('etb_sync_token', 't'.repeat(40));
     const n = await boxFetch({ quiet: true });
-    return { n, bar: !!document.querySelector('.pr-bar.is-box'), overlay: !!topVisibleOverlay() };
+    return { n, bar: !!document.querySelector('.pr-bar'), overlay: !!topVisibleOverlay(), pending: boxPending };
   });
-  expect(r).toEqual({ n: 1, bar: true, overlay: false });
+  expect(r).toEqual({ n: 1, bar: false, overlay: false, pending: 1 });
+  // im Postfach als ungelesener Eintrag
+  await page.evaluate(() => openDpInbox());
+  await expect(page.locator('#dp-inbox-body #ib-box')).toBeVisible();
   // Antippen der Mitteilung (#briefkasten) holt ab
   const opened = await page.evaluate(() => { let called = null; window.boxFetch = (o) => { called = o || {}; return Promise.resolve(0); }; handleLaunchTarget('#briefkasten'); return called; });
   expect(opened).toEqual({});
-  expect(await page.locator('.pr-bar.is-box').count()).toBe(0);
+  noErrors(errors);
+});
+
+test('Aus dem Portal: Übersicht mit Export-Link, Einfügen und letzten Importen', async ({ page }) => {
+  const errors = await openApp(page);
+  await page.evaluate(() => { state.portalPlans = { a: { station: 'Musterstadt', date: '2026-12-01', at: Date.now() - 3600e3, rows: [], lastChanges: [{ t: 'x' }] } }; openPortalHub(); });
+  const ov = page.locator('.ph-ov');
+  await expect(ov.locator('.ph-big')).toHaveAttribute('href', /dienstplan\.st\.roteskreuz\.at\/\?etb-export/);
+  await expect(ov.locator('#pi-text')).toBeVisible();
+  await expect(ov.locator('.ph-plan')).toHaveCount(1);
+  await expect(ov.locator('.ph-plan')).toContainText('Musterstadt');
+  await ov.locator('#pi-text').fill('kein Plan');
+  await ov.locator('#pi-go').click();
+  await expect(page.locator('.toast, .toast-container').first()).toBeVisible();
   noErrors(errors);
 });
 
@@ -87,7 +103,7 @@ test('Kolleg:in: Link zur Personensuche in RKTel', async ({ page }) => {
   await page.evaluate(() => openColleagueProfile('Beispiel Anna'));
   const link = page.locator('#colleague-body .cp-rktel');
   await expect(link).toBeVisible();
-  await expect(link).toHaveAttribute('href', 'https://vitushg.github.io/rktel/?s=Beispiel%20Anna');
+  await expect(link).toHaveAttribute('href', /^(x-safari-)?https:\/\/vitushg\.github\.io\/rktel\/\?s=Beispiel%20Anna$/);
   expect(await page.evaluate(() => rktelUrl('  Dr.  Muster   Max '))).toBe('https://vitushg.github.io/rktel/?s=Dr.%20Muster%20Max');
   noErrors(errors);
 });
@@ -95,7 +111,7 @@ test('Kolleg:in: Link zur Personensuche in RKTel', async ({ page }) => {
 test('Dienststelle: Telefonbuch-Link mit Dienststellen-Filter für RKTel', async ({ page }) => {
   const errors = await openApp(page);
   await page.evaluate(() => openStationProfile('Musterstadt'));
-  await expect(page.locator('#colleague-body .cp-act-rktel')).toHaveAttribute('href', 'https://vitushg.github.io/rktel/?ds=Musterstadt');
+  await expect(page.locator('#colleague-body .cp-act-rktel')).toHaveAttribute('href', /^(x-safari-)?https:\/\/vitushg\.github\.io\/rktel\/\?ds=Musterstadt$/);
   expect(await page.evaluate(() => rktelUrl('Test Thomas', 'MINA'))).toBe('https://vitushg.github.io/rktel/?s=Test%20Thomas&ds=MINA');
   noErrors(errors);
 });

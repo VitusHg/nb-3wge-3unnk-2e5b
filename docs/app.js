@@ -6233,7 +6233,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 216;
+const APP_VERSION = 217;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',
@@ -11827,6 +11827,78 @@ function tdpVehicleName(r, fmt = lsGet(PORTAL_VEHFMT_KEY) || 'nr') {
   if (!r.nr) return r.u;
   return fmt === 'full' ? `${r.u} ${r.nr}`.trim() : r.nr;
 }
+// ── „Aus dem Portal“: Übersicht über die Importe ──────────────────────────
+// Das Userscript sammelt beim Aufruf von /?etb-export gleich alle kommenden Dienste ein
+// (mit gekoppeltem Briefkasten direkt hierher, sonst zum Kopieren).
+const PORTAL_EXPORT_URL = 'https://dienstplan.st.roteskreuz.at/?etb-export';
+function openPortalHub() {
+  document.querySelectorAll('.pi-ov').forEach((x) => x.remove());
+  const plans = Object.values(state.portalPlans || {}).filter((x) => x && x.date && x.at).sort((a, b) => b.at - a.at);
+  const now = new Date();
+  const today = localDateStr(now);
+  const upcoming = plans.filter((x) => x.date >= today).length;
+  const fmtDay = (iso) => { const d = parseLocalDt(iso + 'T12:00'); return d ? d.toLocaleDateString('de-AT', { weekday: 'short', day: '2-digit', month: '2-digit' }) : iso; };
+  const ago = (t) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'gerade eben' : m < 60 ? `vor ${m} min` : m < 24 * 60 ? `vor ${Math.round(m / 60)} h` : `${homeDayLabel(new Date(t), now)}`; };
+  const box = syncOn();
+  const ov = document.createElement('div');
+  ov.className = 'dialog-overlay lp-ov pi-ov ph-ov'; ov.style.zIndex = '2000';
+  ov.innerHTML = `<div class="dialog-box lp-box pi-box" style="--mc:#ff3b30">
+    <div class="lp-head"><span class="lp-ic">📋</span><div class="lp-head-t"><h3>Aus dem Portal</h3><span>Tagesdienstpläne übernehmen</span></div><button class="dialog-close lp-x" aria-label="Schließen">✕</button></div>
+    <div class="dialog-body lp-body">
+      <a class="ph-big" ${portalOpenAttrs(PORTAL_EXPORT_URL)} data-portal-open="1">
+        <span class="ph-big-ic" aria-hidden="true">${ICON_CLIPDOWN}</span>
+        <span class="ph-big-t"><b>Alle kommenden Dienste holen</b><small>Öffnet das Portal – das Userscript sammelt die Tagesdienstpläne deiner nächsten Dienste ${box ? 'und wirft sie in den Briefkasten' : 'zum Kopieren und Einfügen'}.</small></span>
+        <span class="ph-go" aria-hidden="true">↗</span>
+      </a>
+      ${box ? `<div class="ph-row" id="ph-box"><span class="ph-row-ic" aria-hidden="true">📬</span><span class="ph-row-t"><b>Briefkasten</b><small id="ph-box-st">Wird nachgesehen …</small></span><button type="button" class="btn-secondary ph-row-btn" id="ph-box-go" hidden>Abholen</button></div>`
+    : `<button type="button" class="ph-row ph-row-link" id="ph-box-setup"><span class="ph-row-ic" aria-hidden="true">📭</span><span class="ph-row-t"><b>Briefkasten</b><small>Nicht eingerichtet – damit kommt alles ohne Kopieren direkt hierher.</small></span><span class="ph-go" aria-hidden="true">›</span></button>`}
+      <div class="cp-sub">Selbst einfügen</div>
+      <p class="cp-line">Text vom Lesezeichen oder Userscript (auch die gesammelte JSON-Ausgabe):</p>
+      <textarea id="pi-text" rows="3" placeholder="Hier einfügen (lange tippen → Einsetzen)"></textarea>
+      <div class="ms-actions"><button type="button" class="btn-secondary" id="ph-clip">Aus Zwischenablage</button><button type="button" class="btn-primary" id="pi-go">Übernehmen</button></div>
+      <div class="cp-sub">Zuletzt übernommen${plans.length ? ` · ${plans.length} ${plans.length === 1 ? 'Tag' : 'Tage'}${upcoming ? `, ${upcoming} kommend` : ''}` : ''}</div>
+      ${plans.length ? `<div class="ph-list">${plans.slice(0, 6).map((x) => `<button type="button" class="ph-plan${x.date >= today ? ' is-next' : ''}" data-plan="${escHtml(portalPlanKey(x.station, x.date))}">
+          <span class="ph-plan-d">${escHtml(fmtDay(x.date))}</span>
+          <span class="ph-plan-t">${escHtml(x.station || 'Dienststelle')}${(x.lastChanges || []).length ? ` <em title="${x.lastChanges.length} ${x.lastChanges.length === 1 ? 'Änderung' : 'Änderungen'} beim letzten Import">±${x.lastChanges.length}</em>` : ''}</span>
+          <span class="ph-plan-at">${escHtml(ago(x.at))}</span></button>`).join('')}</div>`
+    : '<p class="cp-line">Noch nichts übernommen.</p>'}
+      <button type="button" class="ph-help" id="pi-help">Lesezeichen &amp; Userscript einrichten ›</button>
+    </div></div>`;
+  const close = () => { ov.classList.add('closing'); setTimeout(() => ov.remove(), 200); };
+  ov.querySelector('.dialog-close').onclick = close;
+  ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
+  ov.querySelector('#pi-help').onclick = () => { close(); openSettingsSection('portal'); };
+  const setup = ov.querySelector('#ph-box-setup');
+  if (setup) setup.onclick = () => { close(); openSettingsSection('portal'); };
+  const take = (text, fromClip) => {
+    const d = parsePortalText(text);
+    if (!d) { toast(fromClip ? 'In der Zwischenablage ist kein Tagesdienstplan.' : 'Das ist kein Tagesdienstplan aus dem Lesezeichen bzw. Userscript.', 'error', 3500); return; }
+    close(); setTimeout(() => openPortalImport(d), 220);
+  };
+  ov.querySelector('#pi-go').onclick = () => take(ov.querySelector('#pi-text').value);
+  ov.querySelector('#ph-clip').onclick = async () => {
+    let text = '';
+    try { text = await navigator.clipboard.readText(); } catch (_) { toast('Zwischenablage nicht lesbar – bitte ins Feld einfügen.', 'info', 3000); return; }
+    take(text, true);
+  };
+  ov.querySelectorAll('[data-plan]').forEach((b) => b.addEventListener('click', () => {
+    const x = (state.portalPlans || {})[b.dataset.plan];
+    if (!x) return;
+    close(); setTimeout(() => openPortalImport({ station: x.station, date: x.date, at: x.at, rows: x.rows }), 220);
+  }));
+  document.body.appendChild(ov);
+  if (box) {
+    const st = ov.querySelector('#ph-box-st'), go = ov.querySelector('#ph-box-go');
+    go.onclick = () => { close(); setTimeout(() => boxFetch(), 220); };
+    boxInfo().then((i) => {
+      if (!i.boxId) { st.textContent = 'Nicht eingerichtet – unter „Lesezeichen & Userscript“ koppeln.'; return; }
+      const n = i.count || 0;
+      setBoxPending(n);
+      st.textContent = n ? `${n} ${n === 1 ? 'Sendung wartet' : 'Sendungen warten'}` : `Leer${i.last ? ` · zuletzt eingeworfen ${ago(i.last)}` : ''}`;
+      go.hidden = !n;
+    }).catch(() => { st.textContent = 'Gerade nicht erreichbar.'; });
+  }
+}
 /** Zwischenablage lesen (iOS fragt beim ersten Mal nach) – sonst Einfügefeld anbieten. */
 async function pastePortalPlan() {
   let text = '';
@@ -12230,7 +12302,7 @@ function svcTdpHtml(svc) {
 document.addEventListener('click', (e) => {
   const ffb = e.target.closest && e.target.closest('.iv-jump[data-ff-inc]');
   if (ffb) { openFernfahrt(ffb.dataset.ffSvc, ffb.dataset.ffInc); return; }
-  if (e.target.closest && e.target.closest('#btn-portal-paste, .hm-portal-paste')) { pastePortalPlan(); return; }
+  if (e.target.closest && e.target.closest('#btn-portal-paste, .hm-portal-paste')) { openPortalHub(); return; }
   const lg = e.target.closest && e.target.closest('[data-pd-svc-log]');
   if (lg) { deletePortalData(lg.dataset.pdSvcLog, { logOnly: true }); toast('Änderungsverlauf gelöscht.', 'success', 1500); renderServiceDetail(); return; }
   const del = e.target.closest && e.target.closest('[data-tdp-del]');
@@ -12872,7 +12944,7 @@ function markDpRead(keys) {
 }
 
 function updateDpInboxBadge() {
-  const n = dpConfigured() ? dpUnreadCount() : 0;
+  const n = (dpConfigured() ? dpUnreadCount() : 0) + (boxPending ? 1 : 0);
   ['dp-inbox-badge', 'home-inbox-badge'].forEach((id) => {
     const badge = document.getElementById(id);
     if (!badge) return;
@@ -12880,7 +12952,7 @@ function updateDpInboxBadge() {
     badge.hidden = !n;
   });
   ['btn-dp-inbox', 'btn-home-inbox'].forEach((id) => { const btn = document.getElementById(id); if (btn) btn.setAttribute('aria-label', n ? `Postfach (${n} ungelesen)` : 'Postfach'); });
-  syncAppBadge(dpConfigured() ? groupDpChanges(recentDpChanges()).filter((g) => g.unread).map((g) => g.key) : []);
+  syncAppBadge([...(dpConfigured() ? groupDpChanges(recentDpChanges()).filter((g) => g.unread).map((g) => g.key) : []), ...(boxPending ? ['briefkasten'] : [])]);
 }
 
 // ── Zahl am App-Symbol (ungelesene Dienstplan-Änderungen) ─────────────────
@@ -12940,13 +13012,16 @@ function renderDpInbox() {
   const items = groupDpChanges(recentDpChanges());
   const unread = items.filter((g) => g.unread).length;
   document.getElementById('btn-dp-inbox-readall').disabled = !unread;
-  body.innerHTML = items.length
+  body.innerHTML = items.length || boxPending
     ? (() => {
       const fresh = items.filter((g) => g.unread), seen = items.filter((g) => !g.unread);
-      const sec = (hd, list) => list.length ? `<div class="ib-hd">${hd}</div><div class="ib-list">${dpInboxRowsHtml(list)}</div>` : '';
-      return sec(`Ungelesen · ${fresh.length}`, fresh) + sec(fresh.length ? 'Gelesen' : `Letzte ${DP_CHANGES_DAYS} Tage`, seen);
+      const nFresh = fresh.length + (boxPending ? 1 : 0);
+      const sec = (hd, list, extra = '') => list.length || extra ? `<div class="ib-hd">${hd}</div><div class="ib-list">${extra}${dpInboxRowsHtml(list)}</div>` : '';
+      return sec(`Ungelesen · ${nFresh}`, fresh, boxInboxRowHtml()) + sec(nFresh ? 'Gelesen' : `Letzte ${DP_CHANGES_DAYS} Tage`, seen);
     })()
     : `<div class="list-empty"><div class="list-empty-icon">📭</div><strong>Keine Änderungen</strong><span>${dpConfigured() ? 'In den letzten 7 Tagen hat sich im Dienstplan nichts geändert.' : 'Der Dienstplan ist nicht verbunden – Änderungen erscheinen hier, sobald er in den Einstellungen verbunden ist.'}</span></div>`;
+  const boxRow = body.querySelector('#ib-box');
+  if (boxRow) boxRow.addEventListener('click', () => { closeDialog('dialog-dp-inbox'); setTimeout(() => boxFetch(), 260); });
   body.querySelectorAll('[data-inbox-key]').forEach((row) => row.addEventListener('click', () => {
     const key = row.dataset.inboxKey;
     markDpRead([key]);
@@ -13315,7 +13390,6 @@ function handleLaunchTarget(hash = location.hash) {
   }
   if (hash === '#briefkasten') { // Mitteilung „Neuer Tagesdienstplan“ angetippt
     if (hash === location.hash) history.replaceState(null, '', location.pathname + location.search);
-    document.querySelectorAll('.pr-bar.is-box').forEach((x) => x.remove());
     boxFetch();
     return true;
   }
@@ -14562,7 +14636,7 @@ async function boxFetch({ quiet = false } = {}) {
     const info = await boxInfo();
     if (!info.boxId) { if (!quiet) toast('Briefkasten ist nicht eingerichtet.', 'info', 2500); return 0; }
     const { items } = await syncApi('/sync/box/list');
-    if (!items || !items.length) { if (!quiet) toast('Briefkasten ist leer.', 'info', 2000); return 0; }
+    if (!items || !items.length) { setBoxPending(0); if (!quiet) toast('Briefkasten ist leer.', 'info', 2000); return 0; }
     // Automatisch nie ein Fenster aufspringen lassen – nur Hinweis zeigen, abgeholt wird beim Antippen
     if (quiet) { showBoxBar(items.length); return items.length; }
     const s = await boxSecrets(info);
@@ -14579,6 +14653,7 @@ async function boxFetch({ quiet = false } = {}) {
     }
     const list = [...days.values()].sort((x, y) => x.date.localeCompare(y.date) || x.station.localeCompare(y.station));
     const miss = missing.filter((m, i, a) => !days.has(m.date) && !list.some((d) => d.date === m.date) && a.findIndex((x) => x.date === m.date && x.why === m.why) === i);
+    setBoxPending(0);
     if (list.length) {
       document.querySelectorAll('.pr-bar').forEach((x) => x.remove());
       // openPortalImport speichert jeden Tag sofort beim Dienst (recordPortalPlan) → danach darf der Umschlag weg
@@ -14593,15 +14668,26 @@ async function boxFetch({ quiet = false } = {}) {
     return 0;
   } finally { boxBusy = false; }
 }
-function showBoxBar(n) {
-  if (document.querySelector('.pr-bar.is-box')) return;
-  document.querySelectorAll('.pr-bar').forEach((x) => x.remove());
-  const bar = document.createElement('div');
-  bar.className = 'pr-bar is-box';
-  bar.innerHTML = `<span>📬 ${n === 1 ? 'Neuer Tagesdienstplan' : `${n} neue Sendungen`}</span><button type="button" class="btn-primary">Ansehen</button><button type="button" class="pr-x" aria-label="Schließen">✕</button>`;
-  bar.querySelector('.btn-primary').onclick = () => { bar.remove(); boxFetch(); };
-  bar.querySelector('.pr-x').onclick = () => bar.remove();
-  document.body.appendChild(bar);
+/** Wartende Sendungen im Briefkasten: erscheinen im Postfach („Änderungen“) als ungelesener Eintrag. */
+var boxPending = 0; // var: wird schon vor dieser Zeile (Badge beim Start) gelesen
+function setBoxPending(n) {
+  n = Math.max(0, n | 0);
+  if (n === boxPending) return;
+  boxPending = n;
+  updateDpInboxBadge();
+  if (document.getElementById('dialog-dp-inbox')?.style.display === 'flex') renderDpInbox();
+}
+function showBoxBar(n) { setBoxPending(n); }
+function boxInboxRowHtml() {
+  if (!boxPending) return '';
+  return `<button type="button" class="ib-row is-box is-unread" id="ib-box" aria-label="Briefkasten: ${boxPending} neue Sendung${boxPending === 1 ? '' : 'en'} (ungelesen)">
+      <span class="ib-ic" aria-hidden="true">📬</span>
+      <span class="ib-main">
+        <span class="ib-title">${boxPending === 1 ? 'Neuer Tagesdienstplan' : `${boxPending} neue Tagesdienstpläne`}</span>
+        <span class="ib-when"><span class="ib-type">Briefkasten</span> · tippen zum Übernehmen</span>
+      </span>
+      <span class="ib-side"><span class="ib-at">jetzt</span><span class="ib-dot" aria-hidden="true"></span></span>
+    </button>`;
 }
 // beim Öffnen und Zurückkehren in die App nachsehen (höchstens alle 45 s)
 function boxPollSoon() {
@@ -14610,7 +14696,7 @@ function boxPollSoon() {
 }
 document.addEventListener('visibilitychange', boxPollSoon);
 if (document.readyState === 'complete') boxPollSoon(); else window.addEventListener('load', boxPollSoon);
-setInterval(() => { if (document.querySelector('.pr-bar.is-box')) return; boxPollSoon(); }, 5 * 60000);
+setInterval(boxPollSoon, 5 * 60000);
 
 /** Einstellungen → Tagesdienstplan: Abschnitt „Briefkasten“ (lädt den Stand vom Worker nach). */
 function boxSettingsHtml() {
