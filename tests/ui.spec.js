@@ -91,3 +91,11 @@ test('Kolleg:in: Link zur Personensuche in RKTel', async ({ page }) => {
   expect(await page.evaluate(() => rktelUrl('  Dr.  Muster   Max '))).toBe('https://vitushg.github.io/rktel/?s=Dr.%20Muster%20Max');
   noErrors(errors);
 });
+
+test('Dienststelle: Telefonbuch-Link mit Dienststellen-Filter für RKTel', async ({ page }) => {
+  const errors = await openApp(page);
+  await page.evaluate(() => openStationProfile('Musterstadt'));
+  await expect(page.locator('#colleague-body .cp-act-rktel')).toHaveAttribute('href', 'https://vitushg.github.io/rktel/?ds=Musterstadt');
+  expect(await page.evaluate(() => rktelUrl('Test Thomas', 'MINA'))).toBe('https://vitushg.github.io/rktel/?s=Test%20Thomas&ds=MINA');
+  noErrors(errors);
+});

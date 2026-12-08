@@ -6233,7 +6233,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 214;
+const APP_VERSION = 215;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',
@@ -9018,9 +9018,15 @@ function cpSvcRowHtml(x, { vehicle, person, station } = {}) {
     <span class="cp-svc-r"><span class="cp-svc-n">${incs.length}</span>${lights ? `<small>🔵 ${lights}</small>` : ''}</span></button>`;
 }
 
-/** Personensuche im RKTel-Telefonbuch (Name so wie im Dienstplan, „Nachname Vorname“; Titel filtert RKTel). */
+/** Link ins RKTel-Telefonbuch: s = Suche (Name wie im Dienstplan, „Nachname Vorname“; Titel/Reihenfolge
+ *  gleicht RKTel aus), ds = Dienststellen-Filter (unbekannt → RKTel sucht stattdessen danach). */
 const RKTEL_URL = 'https://vitushg.github.io/rktel/';
-function rktelUrl(name) { return RKTEL_URL + '?s=' + encodeURIComponent(String(name || '').replace(/\s+/g, ' ').trim()); }
+const ICON_PHONE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg>';
+function rktelUrl(name, ds) {
+  const clean = (v) => String(v || '').replace(/\s+/g, ' ').trim();
+  const q = [clean(name) && 's=' + encodeURIComponent(clean(name)), clean(ds) && 'ds=' + encodeURIComponent(clean(ds))].filter(Boolean);
+  return RKTEL_URL + (q.length ? '?' + q.join('&') : '');
+}
 function openColleagueProfile(name) {
   const box = document.getElementById('colleague-body');
   if (!box) return;
@@ -9052,7 +9058,7 @@ function openColleagueProfile(name) {
       <span class="cp-av" style="--h:${colleagueHue(name)}">${escHtml(colleagueInitials(name))}</span>
       <div><h3>${escHtml(name)}</h3><span>${escHtml(span)}</span></div>
     </div>
-    <a class="cp-rktel" ${dpLinkAttrs(rktelUrl(name))}><span aria-hidden="true">📞</span><span>In RKTel suchen</span><span class="cp-rktel-go" aria-hidden="true">↗</span></a>
+    <a class="cp-rktel" ${dpLinkAttrs(rktelUrl(name))}>${ICON_PHONE}<span>In RKTel suchen</span><span class="cp-rktel-go" aria-hidden="true">↗</span></a>
     <div class="cp-tiles">
       <div><strong>${duty.length}</strong><small>Dienste</small></div>
       <div><strong>${Math.round(hours)}</strong><small>Stunden</small></div>
@@ -9223,6 +9229,8 @@ function openStationProfile(name) {
   const isLink = addr && /^https?:\/\//i.test(addr);
   const today = localDateStr(new Date()) + 'T00:00';
   const tdp = abt && abt.deptId ? dienstplanUrl({ location: title, startAt: today }) : null;
+  // für RKTel: die Schreibweise aus dem Dienstplan (z. B. Kürzel), nicht ein eigener Anzeigename
+  const rkDs = (countTop(own.map((x) => x.location.trim()), 1)[0] || [name])[0];
   const sub = [abt && abt.deptId ? `ID ${abt.deptId}` : '', own.length ? `seit ${day(own[own.length - 1])}` : 'noch keine Dienste', own.length > 1 ? `zuletzt ${day(own[0])}` : ''].filter(Boolean).join(' · ');
   const chips = (arr, attr) => arr.map(([k, n]) => `<span${attr ? ` class="crew-link" role="button" ${attr}="${escHtml(k)}"` : ''}>${escHtml(k)} · ${n}×</span>`).join('');
   document.getElementById('colleague-title').textContent = 'Dienststelle';
@@ -9237,11 +9245,12 @@ function openStationProfile(name) {
       <a class="st-open" hidden target="_blank" rel="noopener" aria-label="Standort in Google Maps öffnen"></a>
       <span class="st-zoom" hidden><button type="button" data-z="-1" aria-label="Karte weiter weg">−</button><button type="button" data-z="1" aria-label="Karte näher">＋</button></span>
     </div>
-    ${addr || tdp ? `<div class="cp-actions">
+    ${`<div class="cp-actions">
       ${addr ? `<a class="cp-act" href="${escHtml(mapsRouteUrl(addr))}" target="_blank" rel="noopener">${ICON_CAR_FRONT}<span>Route</span></a>` : ''}
       ${addr && !isLink ? `<a class="cp-act" ${safariLinkAttrs('https://verkehrsauskunft.verbundlinie.at/?Z=' + encodeURIComponent(addr))}>${ICON_BUS_FRONT}<span>Öffis</span></a>` : ''}
       ${tdp ? `<a class="cp-act" ${dpLinkAttrs(tdp)}>${ICON_CAL}<span>Dienstplan heute</span></a>` : ''}
-    </div>` : ''}
+      <a class="cp-act cp-act-rktel" ${dpLinkAttrs(rktelUrl('', rkDs))}>${ICON_PHONE}<span>Telefonbuch</span></a>
+    </div>`}
     ${own.length ? `<div class="cp-tiles">
       <div><strong>${duty.length}</strong><small>Dienste</small></div>
       <div><strong>${Math.round(hours)}</strong><small>Stunden</small></div>

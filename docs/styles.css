@@ -5142,4 +5142,6 @@ a.press-view.media-link .press-st { flex: 1; min-width: 0; }
 .cp-rktel { display: flex; align-items: center; gap: 10px; margin: -4px 0 14px; padding: 11px 14px; border-radius: 12px; background: var(--fill, var(--panel2)); color: var(--text); text-decoration: none; font-weight: 600; font-size: 15px; }
 .cp-rktel > span:nth-child(2) { flex: 1; }
 .cp-rktel-go { color: var(--text3); }
+.cp-rktel svg { width: 20px; height: 20px; stroke: var(--accent); fill: none; stroke-width: 1.8; stroke-linejoin: round; flex-shrink: 0; }
+.cp-act svg { stroke-linejoin: round; }
 .cp-rktel:active { opacity: .7; }
