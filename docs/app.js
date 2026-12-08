@@ -6233,7 +6233,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 217;
+const APP_VERSION = 218;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',
@@ -11894,7 +11894,9 @@ function openPortalHub() {
       if (!i.boxId) { st.textContent = 'Nicht eingerichtet – unter „Lesezeichen & Userscript“ koppeln.'; return; }
       const n = i.count || 0;
       setBoxPending(n);
-      st.textContent = n ? `${n} ${n === 1 ? 'Sendung wartet' : 'Sendungen warten'}` : `Leer${i.last ? ` · zuletzt eingeworfen ${ago(i.last)}` : ''}`;
+      let err = null; try { err = JSON.parse(lsGet(BOX_ERR_KEY) || 'null'); } catch (_) { /* keiner */ }
+      st.textContent = (n ? `${n} ${n === 1 ? 'Sendung wartet' : 'Sendungen warten'}` : `Leer${i.last ? ` · zuletzt eingeworfen ${ago(i.last)}` : ''}`)
+        + (err && err.msg ? ` · letzter Fehler ${ago(err.at)}: ${err.msg}` : '');
       go.hidden = !n;
     }).catch(() => { st.textContent = 'Gerade nicht erreichbar.'; });
   }
@@ -13373,6 +13375,7 @@ function runShortcut(hash) {
 window.addEventListener('hashchange', () => { if (location.hash === '#neu-einsatz-push' || SHORTCUTS.some((x) => x.hash === location.hash)) handleLaunchTarget(); });
 
 function handleLaunchTarget(hash = location.hash) {
+  if (hash) swOpenTake(); // Ziel kam schon an – gemerktes nicht nochmal ausführen
   if (hash === '#neu-einsatz-push') {
     if (hash === location.hash) history.replaceState(null, '', location.pathname + location.search);
     return runShortcut('#neu-einsatz');
@@ -13408,12 +13411,32 @@ function handleLaunchTarget(hash = location.hash) {
 }
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('message', (e) => {
+    if (e.data && e.data.type === 'box-new') { boxFetch({ quiet: true }); return; }
     if (e.data && e.data.type === 'open-url' && typeof e.data.hash === 'string') {
+      swOpenTake(); // schon per Nachricht erledigt
       launchTabAt = Date.now(); // verhindert das automatische Zurück zu „Start“ beim Aufwachen
       if (!topVisibleOverlay() || /^#(verlauf=|briefkasten$)/.test(e.data.hash)) handleLaunchTarget(e.data.hash);
     }
   });
 }
+
+/** Vom Service Worker gemerktes Ziel einer angetippten Mitteilung (iOS liefert die #-Adresse oft nicht mit). */
+async function swOpenTake() {
+  try {
+    if (!('caches' in window)) return null;
+    const c = await caches.open('etb-meta');
+    const r = await c.match('./__open');
+    if (!r) return null;
+    await c.delete('./__open');
+    const o = await r.json();
+    return o && typeof o.hash === 'string' && Date.now() - o.at < 2 * 60000 ? o.hash : null;
+  } catch (_) { return null; }
+}
+async function swOpenCheck() {
+  const hash = await swOpenTake();
+  if (hash && hash !== '#') { launchTabAt = Date.now(); handleLaunchTarget(hash); }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(swOpenCheck, 300); });
 
 // ── iOS-Navigation: Navigationsleiste, Stack, Wischgesten, Sheets ─────────
 // Unterseiten gehören zu einem Tab (Favoriten → Tagebuch). Der Tab-Button bleibt
@@ -13908,6 +13931,7 @@ function restoreUiState() {
   checkNewBadges();
   lsSet('etb_ui_state', null); // Altlast: früher gemerkte letzte Ansicht
   if (!handleLaunchTarget()) switchTab('home');
+  setTimeout(swOpenCheck, 400);
 }
 
 /** Zurück zur Startseite, alle Unterseiten schließen (nicht bei offenen Fenstern). */
@@ -14629,44 +14653,66 @@ async function boxRotate(info) {
 }
 /** Briefkasten leeren: alles abholen, entschlüsseln und im Import-Fenster zeigen.
  *  quiet: ohne Meldungen (automatisch beim Öffnen der App). */
+const BOX_ERR_KEY = 'etb_box_err';
+let boxRun = null;
 async function boxFetch({ quiet = false } = {}) {
-  if (!syncOn() || boxBusy || (quiet && boxUnsupported)) return 0;
+  if (!syncOn() || (quiet && boxUnsupported)) return 0;
+  // läuft schon eine (stille) Prüfung: abwarten und danach selbst abholen – nicht einfach nichts tun
+  if (boxBusy) { if (quiet) return 0; try { await boxRun; } catch (_) { /* egal */ } if (boxBusy) return 0; }
+  // gerade aus dem Hintergrund geholt (Mitteilung angetippt): erst sichtbar werden lassen, sonst scheitert das Netz
+  if (!quiet && document.visibilityState !== 'visible') await new Promise((r) => { const on = () => { if (document.visibilityState === 'visible') { document.removeEventListener('visibilitychange', on); r(); } }; document.addEventListener('visibilitychange', on); setTimeout(r, 4000); });
   boxBusy = true; boxLastPoll = Date.now();
+  boxRun = boxFetchRun(quiet);
+  try { return await boxRun; } finally { boxBusy = false; boxRun = null; }
+}
+/** Netzwerkfehler (z. B. direkt nach dem Aufwachen) einmal wiederholen. */
+async function boxApi(path, body) {
+  try { return await syncApi(path, body); }
+  catch (e) { if (e.status || e.code) throw e; await new Promise((r) => setTimeout(r, 1200)); return syncApi(path, body); }
+}
+async function boxFetchRun(quiet) {
   try {
     const info = await boxInfo();
     if (!info.boxId) { if (!quiet) toast('Briefkasten ist nicht eingerichtet.', 'info', 2500); return 0; }
-    const { items } = await syncApi('/sync/box/list');
+    const { items } = await boxApi('/sync/box/list');
     if (!items || !items.length) { setBoxPending(0); if (!quiet) toast('Briefkasten ist leer.', 'info', 2000); return 0; }
     // Automatisch nie ein Fenster aufspringen lassen – nur Hinweis zeigen, abgeholt wird beim Antippen
     if (quiet) { showBoxBar(items.length); return items.length; }
-    const s = await boxSecrets(info);
-    const done = [], days = new Map(), missing = []; let bad = 0, at = 0;
+    let s;
+    try { s = await boxSecrets(info); } catch (e) { throw new Error('Briefkasten-Schlüssel: ' + (e.message || e)); }
+    const done = [], days = new Map(), missing = []; let bad = 0, at = 0, failed = 0, failMsg = '';
     for (const it of items.slice(0, 50)) {
-      let p = null;
-      try { const g = await syncApi('/sync/box/get', { id: it.id }); p = parsePortalText(await boxOpen(g.env, s.boxId, s.key)); }
-      catch (e) { if (e.code === 'not_found') { done.push(it.id); continue; } }
+      let text;
+      // Abholen/Entschlüsseln gescheitert → Sendung bleibt liegen (nur wirklich Unlesbares wird verworfen)
+      try { const g = await boxApi('/sync/box/get', { id: it.id }); text = await boxOpen(g.env, s.boxId, s.key); }
+      catch (e) { if (e.code === 'not_found') { done.push(it.id); continue; } failed++; failMsg = e.message || String(e); continue; }
+      const p = parsePortalText(text);
       done.push(it.id);
-      if (!p) { bad++; continue; }
+      if (!p) { bad++; failMsg = 'Inhalt unbekannt: ' + String(text || '').slice(0, 40); continue; }
       at = Math.max(at, p.at || it.at);
       (p.multi ? p.days : [p]).forEach((d) => { const k = portalPlanKey(d.station, d.date); const x = days.get(k); if (!x || d.at >= x.at) days.set(k, d); });
       if (p.multi) missing.push(...p.missing);
     }
     const list = [...days.values()].sort((x, y) => x.date.localeCompare(y.date) || x.station.localeCompare(y.station));
     const miss = missing.filter((m, i, a) => !days.has(m.date) && !list.some((d) => d.date === m.date) && a.findIndex((x) => x.date === m.date && x.why === m.why) === i);
-    setBoxPending(0);
+    setBoxPending(failed);
+    try { if (failed || bad) lsSet(BOX_ERR_KEY, JSON.stringify({ at: Date.now(), msg: failMsg })); else lsSet(BOX_ERR_KEY, ''); } catch (_) { /* nur Diagnose */ }
     if (list.length) {
       document.querySelectorAll('.pr-bar').forEach((x) => x.remove());
       // openPortalImport speichert jeden Tag sofort beim Dienst (recordPortalPlan) → danach darf der Umschlag weg
       openPortalImport(list.length === 1 && !miss.length ? list[0] : { multi: true, at: at || Date.now(), days: list, missing: miss });
     }
-    if (done.length) await syncApi('/sync/box/del', { ids: done }).catch(() => {});
-    if (bad) toast(`${bad} Sendung${bad === 1 ? '' : 'en'} im Briefkasten nicht lesbar – verworfen.`, 'error', 4000);
+    if (done.length) await boxApi('/sync/box/del', { ids: done }).catch(() => {});
+    if (failed) toast(`${failed} Sendung${failed === 1 ? '' : 'en'} konnte${failed === 1 ? '' : 'n'} nicht geöffnet werden (${failMsg}) – bleibt im Briefkasten.`, 'error', 7000);
+    else if (bad) toast(`${bad} Sendung${bad === 1 ? '' : 'en'} im Briefkasten nicht lesbar – verworfen. (${failMsg})`, 'error', 7000);
     else if (!list.length && !quiet) toast('Nichts Neues im Briefkasten.', 'info', 2000);
     return list.length;
   } catch (e) {
-    if (!quiet) toast(e.message || 'Briefkasten nicht erreichbar.', 'error', 3500);
+    const msg = e.message || String(e) || 'Briefkasten nicht erreichbar.';
+    try { lsSet(BOX_ERR_KEY, JSON.stringify({ at: Date.now(), msg })); } catch (_) { /* nur Diagnose */ }
+    if (!quiet) toast('Briefkasten: ' + msg, 'error', 7000);
     return 0;
-  } finally { boxBusy = false; }
+  }
 }
 /** Wartende Sendungen im Briefkasten: erscheinen im Postfach („Änderungen“) als ungelesener Eintrag. */
 var boxPending = 0; // var: wird schon vor dieser Zeile (Badge beim Start) gelesen
@@ -14691,7 +14737,7 @@ function boxInboxRowHtml() {
 }
 // beim Öffnen und Zurückkehren in die App nachsehen (höchstens alle 45 s)
 function boxPollSoon() {
-  if (!syncOn() || document.visibilityState !== 'visible' || Date.now() - boxLastPoll < 45000) return;
+  if (!syncOn() || document.visibilityState !== 'visible' || Date.now() - boxLastPoll < 15000) return;
   setTimeout(() => boxFetch({ quiet: true }), 1500);
 }
 document.addEventListener('visibilitychange', boxPollSoon);

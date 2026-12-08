@@ -4,7 +4,7 @@
 // Herkunft. Dieser Worker räumt deshalb NUR seine eigenen Caches
 // (Präfix „etb-cache-“) auf und fasst fremde Caches nie an.
 const CACHE_PREFIX = 'etb-cache-';
-const CACHE_NAME = CACHE_PREFIX + 'v217'; // = APP_VERSION in app.js
+const CACHE_NAME = CACHE_PREFIX + 'v218'; // = APP_VERSION in app.js
 // Fahrzeuggrafiken (fremde Adressen) dauerhaft auf dem Gerät – eigener Cache,
 // der bei App-Updates NICHT geleert wird. Aufräumen übernimmt die App.
 const ICON_CACHE = 'etb-icons';
@@ -137,6 +137,8 @@ self.addEventListener('push', (event) => {
   let msg = {};
   try { msg = event.data ? event.data.json() : {}; } catch (_) { msg = { body: event.data ? event.data.text() : '' }; }
   const title = msg.title || 'Dienstplan geändert';
+  // Briefkasten: offene Fenster gleich nachsehen lassen (Eintrag im Postfach erscheint sofort)
+  if (msg.tag === 'etb-box') event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((ws) => ws.forEach((w) => w.postMessage({ type: 'box-new' }))).catch(() => {}));
   event.waitUntil(Promise.all([bumpBadge(msg), self.registration.showNotification(title, {
     body: msg.body || '',
     tag: msg.tag || undefined,
@@ -185,6 +187,9 @@ self.addEventListener('notificationclick', (event) => {
     }).catch(() => {}));
   }
   event.waitUntil((async () => {
+    // Ziel zusätzlich merken: iOS öffnet die Web-App beim Antippen oft ohne die Adresse (#…) –
+    // die App holt es sich beim Start/Aufwachen hier ab (höchstens 2 Minuten alt)
+    try { const c = await caches.open('etb-meta'); await c.put('./__open', new Response(JSON.stringify({ hash: new URL(target).hash, at: Date.now() }), { headers: { 'Content-Type': 'application/json' } })); } catch (_) { /* nur Zusatz */ }
     const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     const win = wins.find((w) => w.url.startsWith(self.registration.scope));
     if (win) {

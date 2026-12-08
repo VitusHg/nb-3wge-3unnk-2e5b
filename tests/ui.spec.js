@@ -115,3 +115,32 @@ test('Dienststelle: Telefonbuch-Link mit Dienststellen-Filter für RKTel', async
   expect(await page.evaluate(() => rktelUrl('Test Thomas', 'MINA'))).toBe('https://vitushg.github.io/rktel/?s=Test%20Thomas&ds=MINA');
   noErrors(errors);
 });
+
+test('Briefkasten: Fehler beim Öffnen verwirft nichts; gemerktes Mitteilungsziel wird einmal ausgeführt', async ({ page }) => {
+  const errors = await openApp(page);
+  let dels = 0;
+  await page.route('https://sync.test/**', (route) => {
+    const p = new URL(route.request().url()).pathname;
+    if (p === '/sync/box/del') dels++;
+    const body = p === '/sync/box/info' ? { boxId: 'box12345', wrapped: { ct: 'x' } } : p === '/sync/box/list' ? { items: [{ id: 'm1', at: Date.now() }] } : p === '/sync/box/get' ? { env: {} } : {};
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  });
+  const r = await page.evaluate(async () => {
+    lsSet('etb_sync_url', 'https://sync.test'); lsSet('etb_sync_token', 't'.repeat(40));
+    window.boxSecrets = async () => ({ boxId: 'box12345', key: null });
+    window.boxOpen = async () => { throw new Error('kaputt'); };
+    const n = await boxFetch();
+    return { n, pending: boxPending, err: JSON.parse(lsGet('etb_box_err')).msg };
+  });
+  expect(r).toEqual({ n: 0, pending: 1, err: 'kaputt' });
+  expect(dels).toBe(0);
+  const calls = await page.evaluate(async () => {
+    window.__bf = 0; window.boxFetch = async () => { window.__bf++; return 0; };
+    const c = await caches.open('etb-meta');
+    await c.put('./__open', new Response(JSON.stringify({ hash: '#briefkasten', at: Date.now() })));
+    await swOpenCheck(); await swOpenCheck();
+    return window.__bf;
+  });
+  expect(calls).toBe(1);
+  noErrors(errors);
+});
