@@ -61,3 +61,23 @@ test('Einsatz-Ansicht: Notiz ist aufgeklappt und lässt sich einklappen', async 
   await expect(card.locator('summary small')).toBeVisible();
   noErrors(errors);
 });
+
+test('Briefkasten: automatische Prüfung zeigt nur einen Hinweis, Mitteilung öffnet den Import', async ({ page }) => {
+  const errors = await openApp(page);
+  await page.route('https://sync.test/**', (route) => {
+    const p = new URL(route.request().url()).pathname;
+    const body = p === '/sync/box/info' ? { boxId: 'box12345' } : p === '/sync/box/list' ? { items: [{ id: 'm1', at: Date.now() }] } : {};
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  });
+  const r = await page.evaluate(async () => {
+    lsSet('etb_sync_url', 'https://sync.test'); lsSet('etb_sync_token', 't'.repeat(40));
+    const n = await boxFetch({ quiet: true });
+    return { n, bar: !!document.querySelector('.pr-bar.is-box'), overlay: !!topVisibleOverlay() };
+  });
+  expect(r).toEqual({ n: 1, bar: true, overlay: false });
+  // Antippen der Mitteilung (#briefkasten) holt ab
+  const opened = await page.evaluate(() => { let called = null; window.boxFetch = (o) => { called = o || {}; return Promise.resolve(0); }; handleLaunchTarget('#briefkasten'); return called; });
+  expect(opened).toEqual({});
+  expect(await page.locator('.pr-bar.is-box').count()).toBe(0);
+  noErrors(errors);
+});

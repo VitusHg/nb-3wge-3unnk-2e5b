@@ -6233,7 +6233,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 212;
+const APP_VERSION = 213;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',
@@ -12585,8 +12585,9 @@ const PUSH_PREF_FIELDS = [
   ['location', 'Ort', 'andere Dienststelle'],
   ['crew', 'Besatzung', 'Kolleg:innen kommen dazu oder fallen weg'],
   ['info', 'Info', 'nur der Infotext ändert sich'],
+  ['box', 'Briefkasten', 'neuer Tagesdienstplan aus dem Portal'],
 ];
-const PUSH_PREFS_DEFAULT = { added: true, removed: true, time: true, vehicle: true, location: true, crew: true, info: false };
+const PUSH_PREFS_DEFAULT = { added: true, removed: true, time: true, vehicle: true, location: true, crew: true, info: false, box: true };
 function pushPrefs() {
   try { return Object.assign({}, PUSH_PREFS_DEFAULT, JSON.parse(lsGet(PUSH_PREFS_KEY, 'null')) || {}); } catch (_) { return { ...PUSH_PREFS_DEFAULT }; }
 }
@@ -13299,6 +13300,12 @@ function handleLaunchTarget(hash = location.hash) {
     if (act === 'neu-einsatz' && runningService()) return runShortcut('#neu-einsatz');
     if (act === 'tagebuch' || act === 'dienstplan' || act === 'statistik') { switchTab(act === 'tagebuch' ? 'dienste' : act); return true; }
   }
+  if (hash === '#briefkasten') { // Mitteilung „Neuer Tagesdienstplan“ angetippt
+    if (hash === location.hash) history.replaceState(null, '', location.pathname + location.search);
+    document.querySelectorAll('.pr-bar.is-box').forEach((x) => x.remove());
+    boxFetch();
+    return true;
+  }
   const m = /^#verlauf=(.+)$/.exec(hash || '');
   if (hash === '#dienstplan' || m) {
     if (hash === location.hash) history.replaceState(null, '', location.pathname + location.search);
@@ -13316,7 +13323,7 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('message', (e) => {
     if (e.data && e.data.type === 'open-url' && typeof e.data.hash === 'string') {
       launchTabAt = Date.now(); // verhindert das automatische Zurück zu „Start“ beim Aufwachen
-      if (!topVisibleOverlay() || /^#verlauf=/.test(e.data.hash)) handleLaunchTarget(e.data.hash);
+      if (!topVisibleOverlay() || /^#(verlauf=|briefkasten$)/.test(e.data.hash)) handleLaunchTarget(e.data.hash);
     }
   });
 }
@@ -13752,6 +13759,7 @@ async function workerCheckNow() {
 async function refreshDienstplanTab() {
   icsLastError = null;
   const check = workerCheckNow(); // parallel zum Laden des Kalenders
+  boxFetch({ quiet: true }); // Briefkasten gleich mitprüfen (meldet sich nur mit Hinweis)
   await loadDpShifts(true);
   await check;
   await Promise.all([loadDpChanges(), loadDpHistory()]);
@@ -14542,8 +14550,8 @@ async function boxFetch({ quiet = false } = {}) {
     if (!info.boxId) { if (!quiet) toast('Briefkasten ist nicht eingerichtet.', 'info', 2500); return 0; }
     const { items } = await syncApi('/sync/box/list');
     if (!items || !items.length) { if (!quiet) toast('Briefkasten ist leer.', 'info', 2000); return 0; }
-    // Ist gerade ein Fenster offen, nicht dazwischenfunken – nur Hinweis zeigen, abgeholt wird beim Antippen
-    if (quiet && (topVisibleOverlay() || isTypingSomewhere())) { showBoxBar(items.length); return items.length; }
+    // Automatisch nie ein Fenster aufspringen lassen – nur Hinweis zeigen, abgeholt wird beim Antippen
+    if (quiet) { showBoxBar(items.length); return items.length; }
     const s = await boxSecrets(info);
     const done = [], days = new Map(), missing = []; let bad = 0, at = 0;
     for (const it of items.slice(0, 50)) {

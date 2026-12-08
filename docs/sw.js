@@ -4,7 +4,7 @@
 // Herkunft. Dieser Worker räumt deshalb NUR seine eigenen Caches
 // (Präfix „etb-cache-“) auf und fasst fremde Caches nie an.
 const CACHE_PREFIX = 'etb-cache-';
-const CACHE_NAME = CACHE_PREFIX + 'v212'; // = APP_VERSION in app.js
+const CACHE_NAME = CACHE_PREFIX + 'v213'; // = APP_VERSION in app.js
 // Fahrzeuggrafiken (fremde Adressen) dauerhaft auf dem Gerät – eigener Cache,
 // der bei App-Updates NICHT geleert wird. Aufräumen übernimmt die App.
 const ICON_CACHE = 'etb-icons';
@@ -150,7 +150,7 @@ self.addEventListener('push', (event) => {
 // Mitteilung zu einem Dienst ohne eigene Adresse: direkt dessen Verlauf öffnen (aufgeklappt)
 function pushTargetUrl(tag) {
   const t = String(tag || '');
-  if (t.startsWith('etb-') && !['etb-test', 'etb-quick', 'etb-summary'].includes(t)) return './#verlauf=' + encodeURIComponent(t.slice(4));
+  if (t.startsWith('etb-') && !['etb-test', 'etb-quick', 'etb-summary', 'etb-box'].includes(t)) return './#verlauf=' + encodeURIComponent(t.slice(4));
   return './#dienstplan';
 }
 
@@ -159,7 +159,7 @@ function pushTargetUrl(tag) {
 async function bumpBadge(msg) {
   try {
     const tag = String(msg.tag || '');
-    if (tag === 'etb-test' || tag === 'etb-quick') return; // kein Dienstplan-Ereignis
+    if (tag === 'etb-test' || tag === 'etb-quick' || tag === 'etb-box') return; // kein Dienstplan-Ereignis
     const keys = Array.isArray(msg.keys) ? msg.keys.map(String)
       : tag.startsWith('etb-') && tag !== 'etb-summary' ? [tag.slice(4)] : ['summary-' + Date.now()];
     const cache = await caches.open('etb-meta');
