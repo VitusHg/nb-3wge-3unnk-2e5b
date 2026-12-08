@@ -81,3 +81,13 @@ test('Briefkasten: automatische Prüfung zeigt nur einen Hinweis, Mitteilung öf
   expect(await page.locator('.pr-bar.is-box').count()).toBe(0);
   noErrors(errors);
 });
+
+test('Kolleg:in: Link zur Personensuche in RKTel', async ({ page }) => {
+  const errors = await openApp(page);
+  await page.evaluate(() => openColleagueProfile('Beispiel Anna'));
+  const link = page.locator('#colleague-body .cp-rktel');
+  await expect(link).toBeVisible();
+  await expect(link).toHaveAttribute('href', 'https://vitushg.github.io/rktel/?s=Beispiel%20Anna');
+  expect(await page.evaluate(() => rktelUrl('  Dr.  Muster   Max '))).toBe('https://vitushg.github.io/rktel/?s=Dr.%20Muster%20Max');
+  noErrors(errors);
+});
