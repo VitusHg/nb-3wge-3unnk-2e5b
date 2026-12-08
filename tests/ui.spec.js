@@ -144,3 +144,24 @@ test('Briefkasten: Fehler beim Öffnen verwirft nichts; gemerktes Mitteilungszie
   expect(calls).toBe(1);
   noErrors(errors);
 });
+
+test('Briefkasten: Geister-Einträge (schon abgeholt) verschwinden aus dem Postfach', async ({ page }) => {
+  const errors = await openApp(page);
+  await page.route('https://sync.test/**', (route) => {
+    const p = new URL(route.request().url()).pathname;
+    const body = p === '/sync/box/info' ? { boxId: 'box12345', wrapped: { ct: 'x' } } : p === '/sync/box/list' ? { items: [{ id: 'old1', at: Date.now() - 10 * 60000 }] } : {};
+    return route.fulfill({ status: p === '/sync/box/get' ? 404 : 200, contentType: 'application/json', body: JSON.stringify(p === '/sync/box/get' ? { error: 'not_found' } : body) });
+  });
+  const r = await page.evaluate(async () => {
+    lsSet('etb_sync_url', 'https://sync.test'); lsSet('etb_sync_token', 't'.repeat(40));
+    window.boxSecrets = async () => ({ boxId: 'box12345', key: null });
+    await boxFetch({ quiet: true });
+    const before = boxPending;
+    await boxFetch();
+    const after = boxPending;
+    await boxFetch({ quiet: true });
+    return { before, after, again: boxPending };
+  });
+  expect(r).toEqual({ before: 1, after: 0, again: 0 });
+  noErrors(errors);
+});

@@ -6233,7 +6233,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 218;
+const APP_VERSION = 219;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',
@@ -14670,22 +14670,33 @@ async function boxApi(path, body) {
   try { return await syncApi(path, body); }
   catch (e) { if (e.status || e.code) throw e; await new Promise((r) => setTimeout(r, 1200)); return syncApi(path, body); }
 }
+// Ohne D1 im Worker ist die Liste des Briefkastens nur „irgendwann“ aktuell: schon abgeholte Sendungen
+// stehen noch kurz drin, frisch eingeworfene lassen sich ein paar Sekunden noch nicht abholen.
+// Abgeholte/verschwundene IDs merken (10 min) und aus der Liste filtern.
+const BOX_GONE_KEY = 'etb_box_gone';
+function boxGone() { try { const o = JSON.parse(lsGet(BOX_GONE_KEY) || '{}') || {}; const now = Date.now(); Object.keys(o).forEach((k) => { if (now - o[k] > 10 * 60000) delete o[k]; }); return o; } catch (_) { return {}; } }
+function boxGoneAdd(ids) { if (!ids.length) return; const o = boxGone(); ids.forEach((id) => { o[id] = Date.now(); }); try { lsSet(BOX_GONE_KEY, JSON.stringify(o)); } catch (_) { /* egal */ } }
+let boxRetryTimer = 0;
 async function boxFetchRun(quiet) {
   try {
     const info = await boxInfo();
     if (!info.boxId) { if (!quiet) toast('Briefkasten ist nicht eingerichtet.', 'info', 2500); return 0; }
-    const { items } = await boxApi('/sync/box/list');
-    if (!items || !items.length) { setBoxPending(0); if (!quiet) toast('Briefkasten ist leer.', 'info', 2000); return 0; }
+    const gone = boxGone();
+    const items = ((await boxApi('/sync/box/list')).items || []).filter((it) => !gone[it.id]);
+    if (!items.length) { setBoxPending(0); if (!quiet) toast('Briefkasten ist leer.', 'info', 2000); return 0; }
     // Automatisch nie ein Fenster aufspringen lassen – nur Hinweis zeigen, abgeholt wird beim Antippen
     if (quiet) { showBoxBar(items.length); return items.length; }
     let s;
     try { s = await boxSecrets(info); } catch (e) { throw new Error('Briefkasten-Schlüssel: ' + (e.message || e)); }
-    const done = [], days = new Map(), missing = []; let bad = 0, at = 0, failed = 0, failMsg = '';
+    const done = [], ghosts = [], days = new Map(), missing = []; let bad = 0, at = 0, failed = 0, later = 0, failMsg = '';
     for (const it of items.slice(0, 50)) {
       let text;
       // Abholen/Entschlüsseln gescheitert → Sendung bleibt liegen (nur wirklich Unlesbares wird verworfen)
       try { const g = await boxApi('/sync/box/get', { id: it.id }); text = await boxOpen(g.env, s.boxId, s.key); }
-      catch (e) { if (e.code === 'not_found') { done.push(it.id); continue; } failed++; failMsg = e.message || String(e); continue; }
+      catch (e) {
+        if (e.code === 'not_found') { if (Date.now() - (it.at || 0) < 3 * 60000) later++; else ghosts.push(it.id); continue; } // frisch: noch unterwegs · alt: schon weg
+        failed++; failMsg = e.message || String(e); continue;
+      }
       const p = parsePortalText(text);
       done.push(it.id);
       if (!p) { bad++; failMsg = 'Inhalt unbekannt: ' + String(text || '').slice(0, 40); continue; }
@@ -14695,7 +14706,11 @@ async function boxFetchRun(quiet) {
     }
     const list = [...days.values()].sort((x, y) => x.date.localeCompare(y.date) || x.station.localeCompare(y.station));
     const miss = missing.filter((m, i, a) => !days.has(m.date) && !list.some((d) => d.date === m.date) && a.findIndex((x) => x.date === m.date && x.why === m.why) === i);
-    setBoxPending(failed);
+    boxGoneAdd([...done, ...ghosts]);
+    setBoxPending(failed + later);
+    // gerade erst eingeworfen und noch nicht abholbar → gleich selbst nochmal versuchen
+    clearTimeout(boxRetryTimer);
+    if (later && !list.length) boxRetryTimer = setTimeout(() => boxFetch({ quiet }), 8000);
     try { if (failed || bad) lsSet(BOX_ERR_KEY, JSON.stringify({ at: Date.now(), msg: failMsg })); else lsSet(BOX_ERR_KEY, ''); } catch (_) { /* nur Diagnose */ }
     if (list.length) {
       document.querySelectorAll('.pr-bar').forEach((x) => x.remove());
@@ -14705,6 +14720,7 @@ async function boxFetchRun(quiet) {
     if (done.length) await boxApi('/sync/box/del', { ids: done }).catch(() => {});
     if (failed) toast(`${failed} Sendung${failed === 1 ? '' : 'en'} konnte${failed === 1 ? '' : 'n'} nicht geöffnet werden (${failMsg}) – bleibt im Briefkasten.`, 'error', 7000);
     else if (bad) toast(`${bad} Sendung${bad === 1 ? '' : 'en'} im Briefkasten nicht lesbar – verworfen. (${failMsg})`, 'error', 7000);
+    else if (later && !list.length && !quiet) toast('Die Sendung ist gerade erst angekommen – ich hole sie in ein paar Sekunden.', 'info', 4000);
     else if (!list.length && !quiet) toast('Nichts Neues im Briefkasten.', 'info', 2000);
     return list.length;
   } catch (e) {
