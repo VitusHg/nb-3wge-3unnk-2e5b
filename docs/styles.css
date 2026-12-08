@@ -5145,3 +5145,7 @@ a.press-view.media-link .press-st { flex: 1; min-width: 0; }
 .cp-rktel svg { width: 20px; height: 20px; stroke: var(--accent); fill: none; stroke-width: 1.8; stroke-linejoin: round; flex-shrink: 0; }
 .cp-act svg { stroke-linejoin: round; }
 .cp-rktel:active { opacity: .7; }
+/* Dienststelle: alle Aktionen (Route, Öffis, Dienstplan heute, RKTel) in einer Zeile */
+.cp-actions { flex-wrap: nowrap; }
+.cp-actions .cp-act { min-width: 0; padding: 10px 4px; }
+.cp-actions .cp-act span { text-align: center; line-height: 1.2; overflow-wrap: anywhere; }
