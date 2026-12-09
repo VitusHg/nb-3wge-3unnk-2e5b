@@ -10,7 +10,7 @@ test('Highlights: Stern-Markierungen und Einsätze mit Medien', async ({ page })
   await page.evaluate(() => { switchTab('dienste'); });
   await page.locator('#btn-open-favorites').click();
   await expect(page.locator('#tab-favoriten h1')).toHaveText('Highlights');
-  await expect(page.locator('.hl-seg button')).toHaveText(['★ Markiert · 1', '📰 Medien & Presse · 1']);
+  await expect(page.locator('.hl-seg button')).toHaveText(['★ Markiert · 1', /^📰 Medien( & Presse)? · 1$/, '🖼️ Galerie · 0']);
   await expect(page.locator('#favoriten-container .inc-row-title')).toHaveText(['★Sturz']);
   await page.locator('[data-hl="media"]').click();
   await expect(page.locator('#favoriten-container .inc-row')).toHaveCount(1);

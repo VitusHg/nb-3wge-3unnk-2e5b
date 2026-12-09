@@ -58,7 +58,7 @@ test('Foto hinzufügen: verschlüsselt hochladen, im Einsatz zeigen, löschen', 
   noErrors(errors);
 });
 
-test('Bericht: Titelbild wird gefunden und auf Wunsch gesichert', async ({ page }) => {
+test('Bericht: Titelbild nur mit Haken sichern', async ({ page }) => {
   const errors = await openApp(page);
   const w = await fakeWorker(page);
   await page.evaluate(() => {
@@ -70,15 +70,20 @@ test('Bericht: Titelbild wird gefunden und auf Wunsch gesichert', async ({ page 
   test.skip(!dp, 'Worker-Schlüssel heißen anders');
   await page.evaluate(() => editIncLink(0, { autoLoad: true }));
   await expect(page.locator('.media-ov #md-img')).toBeVisible();
+  await expect(page.locator('.media-ov #md-img-save')).not.toBeChecked();
+  await page.locator('.media-ov .md-img-tog b').click();
   await expect(page.locator('.media-ov #md-img-save')).toBeChecked();
   await page.locator('.media-ov #md-save').click();
   await expect(page.locator('#inc-photos .ph-tile:not(.is-pending)')).toHaveCount(1);
   expect(w.store.size).toBe(2);
   const ref = await page.evaluate(() => incPhotos[0]);
   expect(ref.src).toBe('https://www.example.org/bericht');
-  // erneut öffnen: Titelbild schon gesichert → nicht noch einmal angehakt
+  // erneut öffnen: Hinweis, dass schon ein Bild gesichert ist; Speichern ohne Haken sichert nichts
   await page.evaluate(() => editIncLink(0, { autoLoad: true }));
-  await expect(page.locator('.media-ov #md-img-save')).not.toBeChecked();
+  await expect(page.locator('.media-ov #md-img')).toContainText('schon gesichert');
+  await page.locator('.media-ov #md-save').click();
+  await page.waitForTimeout(300);
+  expect(w.store.size).toBe(2);
   noErrors(errors);
 });
 
@@ -122,5 +127,31 @@ test('Foto per Link: direkter Bildlink und Seite mit Titelbild', async ({ page }
   const r = await page.evaluate(() => ({ src: incPhotos.map((x) => x.src), links: incLinks.length }));
   expect(r).toEqual({ src: ['https://ff-musterdorf.example.org/einsatz.html', 'https://img.example.org/foto2.jpg'], links: 0 });
   expect(w.store.size).toBe(4);
+  noErrors(errors);
+});
+
+test('Highlights: Galerie zeigt alle Fotos, Antippen öffnet Vollbild und den Einsatz', async ({ page }, info) => {
+  const errors = await openApp(page);
+  await fakeWorker(page);
+  await page.evaluate(async (b64) => {
+    const blob = new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: 'image/png' });
+    const a = await photoAddBlob(blob), b = await photoAddBlob(blob), c = await photoAddBlob(blob);
+    const incs = state.services[0].incidents;
+    incs[0].photos = [a, b]; incs[1].photos = [c];
+    saveState();
+    lsSet('etb_hl_view', 'gallery');
+    switchTab('favoriten');
+  }, PNG.toString('base64'));
+  const tab = page.locator('.hl-seg [data-hl="gallery"]');
+  await expect(tab).toHaveClass(/active/);
+  await expect(tab).toContainText('3');
+  await expect(page.locator('#favoriten-container .gal-inc')).toHaveCount(2);
+  await expect(page.locator('#favoriten-container .ph-tile img[src^="blob:"]')).toHaveCount(3);
+  if (info.project.name === 'iphone') await page.screenshot({ path: test.info().outputPath('galerie.png') });
+  await page.locator('#favoriten-container [data-gal-i="2"]').click();
+  await expect(page.locator('.phv-ov .phv-n')).toHaveText('3 / 3');
+  await expect(page.locator('.phv-ov .phv-cap')).toContainText('VU PKW');
+  await page.locator('.phv-ov #phv-inc').click();
+  await expect(page.locator('#dialog-incident-view .iv-photos .ph-tile')).toHaveCount(1);
   noErrors(errors);
 });

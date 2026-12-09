@@ -1116,22 +1116,23 @@ function photoGridHtml(list, { edit = false } = {}) {
     : `<button type="button" class="ph-tile is-loading" data-photo-i="${i}" aria-label="Foto ${i + 1} öffnen"><img data-photo="${escHtml(x.id)}" alt="">${x.src ? '<span class="ph-src" aria-hidden="true">🔗</span>' : ''}${edit ? `<span class="ph-x" data-photo-del="${i}" role="button" aria-label="Foto entfernen">✕</span>` : ''}</button>`).join('')}</div>`;
 }
 /** Vollbild-Ansicht mit Blättern. onDelete(i) entfernt (optional). */
-function openPhotoViewer(list, start = 0, { onDelete } = {}) {
+function openPhotoViewer(list, start = 0, { onDelete, onIncident, caption } = {}) {
   const items = list.filter((x) => x && x.id);
   if (!items.length) return;
   let i = Math.max(0, Math.min(start, items.length - 1));
   document.querySelectorAll('.phv-ov').forEach((x) => x.remove());
   const ov = document.createElement('div');
   ov.className = 'phv-ov';
-  ov.innerHTML = `<div class="phv-top"><span class="phv-n"></span><button type="button" class="phv-x" aria-label="Schließen">✕</button></div>
+  ov.innerHTML = `<div class="phv-top"><span class="phv-n"></span><span class="phv-cap"></span><button type="button" class="phv-x" aria-label="Schließen">✕</button></div>
     <div class="phv-stage"><img class="phv-img" alt=""><span class="phv-load ph-spin"></span></div>
     <button type="button" class="phv-nav is-prev" aria-label="Vorheriges">‹</button><button type="button" class="phv-nav is-next" aria-label="Nächstes">›</button>
-    <div class="phv-bar"><a class="phv-src" hidden></a><span class="phv-sp"></span><button type="button" class="phv-btn" id="phv-save">Sichern</button>${onDelete ? '<button type="button" class="phv-btn is-del" id="phv-del">Löschen</button>' : ''}</div>`;
+    <div class="phv-bar"><a class="phv-src" hidden></a><span class="phv-sp"></span>${onIncident ? '<button type="button" class="phv-btn" id="phv-inc">Einsatz</button>' : ''}<button type="button" class="phv-btn" id="phv-save">Sichern</button>${onDelete ? '<button type="button" class="phv-btn is-del" id="phv-del">Löschen</button>' : ''}</div>`;
   document.body.appendChild(ov);
   const img = ov.querySelector('.phv-img');
   const show = () => {
     const x = items[i];
     ov.querySelector('.phv-n').textContent = items.length > 1 ? `${i + 1} / ${items.length}` : '';
+    ov.querySelector('.phv-cap').textContent = caption ? caption(x) || '' : '';
     ov.querySelectorAll('.phv-nav').forEach((b) => { b.hidden = items.length < 2; });
     const a = ov.querySelector('.phv-src');
     a.hidden = !x.src;
@@ -1155,6 +1156,8 @@ function openPhotoViewer(list, start = 0, { onDelete } = {}) {
     try { const u = await photoObjectUrl(items[i].id); const b = await (await fetch(u)).blob(); await saveFile(b, `einsatzfoto-${new Date(items[i].at || Date.now()).toISOString().slice(0, 10)}-${i + 1}.jpg`, 'Foto'); }
     catch (e) { toast(e.message || 'Speichern nicht möglich.', 'error'); }
   };
+  const incBtn = ov.querySelector('#phv-inc');
+  if (incBtn) incBtn.onclick = () => { const x = items[i]; close(); setTimeout(() => onIncident(x), 200); };
   const del = ov.querySelector('#phv-del');
   if (del) del.onclick = () => {
     if (!confirm('Dieses Foto löschen? Es wird auch aus dem Fotospeicher entfernt.')) return;
@@ -1216,7 +1219,8 @@ function openMediaEditor(entry, done, { autoLoad = false, isNew = false, imgSave
       if (d.image && photosReady()) {
         const box = $('md-img'); box.hidden = false; box.dataset.src = d.image;
         box.querySelector('img').src = d.image; box.querySelector('img').onerror = function () { this.hidden = true; };
-        $('md-img-save').checked = !imgSaved;
+        $('md-img-save').checked = false; // nur auf Wunsch
+        if (imgSaved) box.querySelector('.md-img-tog small').textContent = '✓ Ein Bild dieses Berichts ist schon gesichert.';
       }
       status(d.title ? '✓ Ausgefüllt – prüfen und speichern.' : 'Nur teilweise gefunden – bitte ergänzen.', d.title ? 'ok' : '');
     } catch (err) { if (ov.isConnected) status(err.message, err.code === 'no_worker' ? '' : 'err'); }
@@ -2515,7 +2519,7 @@ function svcWhenText(svc) {
 
 function updateFavoritesEntry() {
   const el = document.getElementById('fav-entry-count');
-  if (el) el.textContent = String(new Set([...favoriteIncidents(), ...mediaIncidents()].map((x) => x.inc)).size);
+  if (el) el.textContent = String(new Set([...favoriteIncidents(), ...mediaIncidents(), ...photoIncidents()].map((x) => x.inc)).size);
 }
 
 /** Einsätze mit gespeicherten Medienberichten (Links) oder Presseaussendungen. */
@@ -2528,21 +2532,57 @@ function mediaIncidents() {
     || (b.inc.createdAt || '').localeCompare(a.inc.createdAt || ''));
 }
 
+/** Einsätze mit Fotos (neueste zuerst). */
+function photoIncidents() {
+  const list = [];
+  state.services.forEach((svc) => (svc.incidents || []).forEach((inc) => { if ((inc.photos || []).length) list.push({ svc, inc }); }));
+  return list.sort((a, b) => (b.svc.startAt || '').localeCompare(a.svc.startAt || '') || (b.inc.createdAt || '').localeCompare(a.inc.createdAt || ''));
+}
+/** Galerie: alle Fotos, nach Dienst und Einsatz gruppiert. */
+function galleryHtml(list) {
+  const flat = [];
+  const groups = [];
+  list.forEach(({ svc, inc }) => {
+    let g = groups.find((x) => x.svc === svc);
+    if (!g) { g = { svc, incs: [] }; groups.push(g); }
+    g.incs.push(inc);
+  });
+  const html = groups.map(({ svc, incs }) => {
+    const d = parseLocalDt(svc.startAt);
+    const date = d ? d.toLocaleDateString('de-AT', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' }) : '—';
+    return `<div class="fav-group gal-group"><div class="iv-group-title">${escHtml([date, svc.isSeg ? 'SEG' : svc.vehicle].filter(Boolean).join(' · '))}</div>
+      ${incs.map((inc) => `<div class="gal-inc"><button type="button" class="gal-cap" data-gal-open="${escHtml(svc.id)}|${escHtml(inc.id)}"><b>${escHtml(inc.alarmCode || 'Einsatz')}</b><small>${inc.photos.length} Foto${inc.photos.length === 1 ? '' : 's'}</small><span class="set-row-chev">›</span></button>
+        <div class="ph-grid">${inc.photos.map((p) => { const i = flat.push({ p, svc, inc }) - 1; return `<button type="button" class="ph-tile is-loading" data-gal-i="${i}" aria-label="Foto öffnen"><img data-photo="${escHtml(p.id)}" alt="">${p.src ? '<span class="ph-src" aria-hidden="true">🔗</span>' : ''}</button>`; }).join('')}</div></div>`).join('')}
+    </div>`;
+  }).join('');
+  return { html, flat };
+}
 const HL_KEY = 'etb_hl_view';
 function renderFavorites() {
   const container = document.getElementById('favoriten-container');
   if (!container) return;
   const favs = favoriteIncidents();
   const media = mediaIncidents();
+  const pics = photoIncidents();
+  const nPics = pics.reduce((n, x) => n + x.inc.photos.length, 0);
   let view = 'fav';
   if (lsGet(HL_KEY) === 'media') view = 'media';
+  if (lsGet(HL_KEY) === 'gallery') view = 'gallery';
   const seg = `<div class="seg-control hl-seg" role="tablist">
       <button type="button" role="tab" data-hl="fav" class="${view === 'fav' ? 'active' : ''}" aria-selected="${view === 'fav'}">★ Markiert · ${favs.length}</button>
-      <button type="button" role="tab" data-hl="media" class="${view === 'media' ? 'active' : ''}" aria-selected="${view === 'media'}">📰 Medien &amp; Presse · ${media.length}</button>
+      <button type="button" role="tab" data-hl="media" class="${view === 'media' ? 'active' : ''}" aria-selected="${view === 'media'}">📰 Medien<span class="hl-long"> &amp; Presse</span> · ${media.length}</button>
+      <button type="button" role="tab" data-hl="gallery" class="${view === 'gallery' ? 'active' : ''}" aria-selected="${view === 'gallery'}">🖼️ Galerie · ${nPics}</button>
     </div>`;
-  const list = view === 'fav' ? favs : media;
-  let body;
-  if (!list.length) {
+  const list = view === 'fav' ? favs : view === 'media' ? media : pics;
+  let body, gal = null;
+  if (view === 'gallery' && list.length) {
+    gal = galleryHtml(list);
+    body = gal.html;
+  } else if (view === 'gallery') {
+    body = `<div class="fav-empty"><div class="fav-empty-star">🖼️</div>
+          <div class="fav-empty-title">Noch keine Fotos</div>
+          <div class="fav-empty-text">Fotos, die du bei einem Einsatz unter „Medien &amp; Berichte“ hinzufügst, erscheinen hier gesammelt.</div></div>`;
+  } else if (!list.length) {
     body = view === 'fav'
       ? `<div class="fav-empty"><div class="fav-empty-star">☆</div>
           <div class="fav-empty-title">Noch nichts markiert</div>
@@ -2574,6 +2614,26 @@ function renderFavorites() {
     renderFavorites();
   }));
   bindIncidentRows(container);
+  if (gal) {
+    photoHydrate(container);
+    container.querySelectorAll('[data-gal-open]').forEach((b) => b.addEventListener('click', () => { const [sid, iid] = b.dataset.galOpen.split('|'); openIncidentView(sid, iid); }));
+    container.querySelectorAll('[data-gal-i]').forEach((b) => b.addEventListener('click', () => {
+      const items = gal.flat.map((x) => x.p);
+      openPhotoViewer(items, +b.dataset.galI, {
+        caption: (p) => { const x = gal.flat.find((y) => y.p === p); return x ? [x.inc.alarmCode || 'Einsatz', svcWhenText(x.svc)].filter(Boolean).join(' · ') : ''; },
+        onIncident: (p) => { const x = gal.flat.find((y) => y.p === p); if (x) openIncidentView(x.svc.id, x.inc.id); },
+        onDelete: (p) => {
+          const x = gal.flat.find((y) => y.p === p);
+          if (!x) return;
+          x.inc.photos = (x.inc.photos || []).filter((y) => y !== p);
+          if (!x.inc.photos.length) delete x.inc.photos;
+          saveState();
+          if (!photoRefCount(p.id)) photoDeleteIds([p.id]);
+          renderFavorites();
+        },
+      });
+    }));
+  }
 }
 
 function closeIncidentView() {
@@ -6511,7 +6571,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 221;
+const APP_VERSION = 222;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',
