@@ -529,7 +529,14 @@
           </div>
           <button type="button" class="press-add" id="btn-press-add">🚓 Presseaussendung ohne Link eintragen</button>
           <div class="inc-photos" id="inc-photos" hidden></div>
-          <button type="button" class="press-add" id="btn-photo-add">📷 Fotos hinzufügen</button>
+          <div class="ph-add-row">
+            <button type="button" class="press-add" id="btn-photo-add">📷 Fotos hinzufügen</button>
+            <button type="button" class="press-add" id="btn-photo-url">🔗 Foto per Link</button>
+          </div>
+          <div class="ph-url-row" id="ph-url-row" hidden>
+            <input type="url" id="inc-photo-url" placeholder="Link zum Bild oder zur Seite mit dem Foto" autocomplete="off" inputmode="url" enterkeyhint="go" />
+            <button type="button" class="btn-secondary" id="btn-photo-url-go">Sichern</button>
+          </div>
           <input type="file" id="inc-photo-file" accept="image/*" multiple hidden />
           </div>
         </div>

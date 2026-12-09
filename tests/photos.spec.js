@@ -94,3 +94,33 @@ test('Einstellungen: Fotospeicher-Anzeige und Aufräumen verwaister Fotos', asyn
   await expect.poll(() => [...w.store.keys()]).toEqual(['frischesFoto00000001']);
   noErrors(errors);
 });
+
+test('Foto per Link: direkter Bildlink und Seite mit Titelbild', async ({ page }) => {
+  const errors = await openApp(page);
+  const w = await fakeWorker(page);
+  // Seite statt Bild: Worker meldet not_image → Titelbild der Seite wird geholt
+  await page.unroute('https://worker.test/**');
+  await page.route('https://worker.test/**', (route) => {
+    const u = new URL(route.request().url()).searchParams.get('u') || '';
+    if (/\.html$/.test(u)) return route.fulfill({ status: 415, contentType: 'application/json', body: '{"error":"not_image"}' });
+    return route.fulfill({ status: 200, contentType: 'image/png', body: PNG });
+  });
+  await page.evaluate(() => {
+    lsSet('etb_dp_worker', 'https://worker.test'); lsSet('etb_dp_token', 'x'.repeat(32));
+    window.mediaFetch = async () => ({ title: 'Einsatz der Feuerwehr', site: 'FF Musterdorf', image: 'https://img.example.org/szene.jpg' });
+    openIncidentDialog('s1', 'i3');
+    setIncSection('links', true);
+  });
+  await page.locator('#btn-photo-url').click();
+  await page.locator('#inc-photo-url').fill('https://ff-musterdorf.example.org/einsatz.html');
+  await page.locator('#btn-photo-url-go').click();
+  await expect(page.locator('#inc-photos .ph-tile:not(.is-pending)')).toHaveCount(1);
+  // direkter Bildlink ins Berichtsfeld → wird Foto, kein Bericht
+  await page.locator('#inc-link-url').fill('https://img.example.org/foto2.jpg');
+  await page.locator('#inc-link-url').press('Enter');
+  await expect(page.locator('#inc-photos .ph-tile:not(.is-pending)')).toHaveCount(2);
+  const r = await page.evaluate(() => ({ src: incPhotos.map((x) => x.src), links: incLinks.length }));
+  expect(r).toEqual({ src: ['https://ff-musterdorf.example.org/einsatz.html', 'https://img.example.org/foto2.jpg'], links: 0 });
+  expect(w.store.size).toBe(4);
+  noErrors(errors);
+});

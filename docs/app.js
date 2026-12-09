@@ -3004,6 +3004,24 @@ function incPhotoFromUrl(imgUrl, meta) {
   if (incPhotos.some((x) => x.src && x.src === meta.src)) return;
   return incPhotoRun('Titelbild …', () => photoAddFromUrl(imgUrl, meta));
 }
+const IMG_URL_RE = /\.(jpe?g|png|webp|gif|avif|heic)(?:[?#]|$)/i;
+/** Foto über einen Link sichern: direkter Bildlink, sonst das Titelbild (og:image) der Seite. */
+function incPhotoFromLink(u) {
+  u = String(u || '').trim();
+  if (!/^https?:\/\/\S+\.\S+/i.test(u)) { toast('Bitte einen Link mit https:// einfügen.', 'info'); return null; }
+  if (!photosReady()) { toast('Fotos sichern braucht „Konto & Sync“ (Einstellungen).', 'info', 4000); return null; }
+  if (!dpConfigured()) { toast('Bilder holen geht über deinen Worker (Einstellungen → Dienstplan).', 'info', 4000); return null; }
+  return incPhotoRun('Holt …', async () => {
+    try { return await photoAddFromUrl(u, { src: u }); }
+    catch (e) {
+      if (IMG_URL_RE.test(u) || !/kein Bild/.test(e.message)) throw e;
+      // Seite statt Bild: Titelbild der Seite nehmen
+      const d = await mediaFetch(u).catch(() => ({}));
+      if (!d.image) throw new Error('Auf der Seite wurde kein Foto gefunden – bitte den Link direkt zum Bild nehmen (lange drücken → „Bildadresse kopieren“).');
+      return photoAddFromUrl(d.image, { src: u, name: d.title || d.site });
+    }
+  });
+}
 async function incPhotoFiles(files) {
   const list = [...(files || [])].filter((f) => /^image\//.test(f.type) || /\.(jpe?g|png|webp|heic|heif|gif)$/i.test(f.name));
   if (!list.length) return;
@@ -3046,6 +3064,14 @@ function setupIncExtras(inc) {
     pBtn.onclick = () => { if (!photosReady()) { toast('Fotos sichern braucht „Konto & Sync“ (Einstellungen) – dort liegt dein verschlüsselter Fotospeicher.', 'info', 4500); return; } pIn.value = ''; pIn.click(); };
     pIn.onchange = () => incPhotoFiles(pIn.files);
   }
+  const uBtn = document.getElementById('btn-photo-url'), uRow = document.getElementById('ph-url-row'), uIn = document.getElementById('inc-photo-url');
+  if (uBtn && uRow && uIn) {
+    uRow.hidden = true; uIn.value = '';
+    uBtn.onclick = () => { uRow.hidden = !uRow.hidden; if (!uRow.hidden) setTimeout(() => uIn.focus(), 30); };
+    const go = () => { if (incPhotoFromLink(uIn.value)) { uIn.value = ''; uRow.hidden = true; } };
+    document.getElementById('btn-photo-url-go').onclick = go;
+    uIn.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
+  }
   document.getElementById('btn-press-add').onclick = () => addIncPress({});
   renderIncTimes();
   // Start → Ziel
@@ -3080,6 +3106,8 @@ function setupIncExtras(inc) {
     if (!/^https?:\/\//i.test(v)) { toast('Bitte einen Link mit https:// einfügen.', 'info'); return; }
     // Polizei-Presseaussendung: Text gleich sichern (die Seite ist nach ca. 2 Wochen weg)
     if (incLinkEdit < 0 && isPressUrl(v)) { resetLinkForm(); addIncPress({ url: v }, { autoLoad: true }); return; }
+    // direkter Bildlink: als Foto sichern statt als Bericht
+    if (incLinkEdit < 0 && IMG_URL_RE.test(v) && photosReady() && dpConfigured()) { resetLinkForm(); incPhotoFromLink(v); return; }
     const prev = incLinkEdit >= 0 ? incLinks[incLinkEdit] : null;
     const entry = linkClean({ ...(prev || {}), url: v, name: name.value.trim() || portalName(v) });
     let idx = -1;
@@ -6483,7 +6511,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 220;
+const APP_VERSION = 221;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',
@@ -14620,10 +14648,16 @@ function stableStr(x) {
   return JSON.stringify(x === undefined ? null : x);
 }
 const same = (a, b) => stableStr(a) === stableStr(b);
-function arrayKey(...arrs) {
-  const all = arrs.flatMap((a) => (Array.isArray(a) ? a : []));
+/** Schlüssel, über den Einträge einer Liste zusammengeführt werden. Er muss bei allen vorhanden und
+ *  je Liste eindeutig sein – sonst fielen z. B. zwei Berichte derselben Zeitung (gleicher Name) zu einem zusammen.
+ *  Medienberichte gehen über ihre Adresse. */
+function arrayKey(path, ...arrs) {
+  const lists = arrs.filter(Array.isArray);
+  const all = lists.flat();
   if (!all.length) return null;
-  return MERGE_IDS.find((k) => all.every((o) => isPlain(o) && o[k] !== undefined && o[k] !== null && o[k] !== '')) || null;
+  const cands = path[path.length - 1] === 'links' ? ['url', ...MERGE_IDS] : MERGE_IDS;
+  return cands.find((k) => all.every((o) => isPlain(o) && o[k] !== undefined && o[k] !== null && o[k] !== '')
+    && lists.every((a) => new Set(a.map((o) => String(o[k]))).size === a.length)) || null;
 }
 function merge3(base, ours, theirs, path, ctx) {
   if (same(ours, theirs)) return ours;
@@ -14641,7 +14675,7 @@ function merge3(base, ours, theirs, path, ctx) {
   }
   if (Array.isArray(ours) && Array.isArray(theirs)) {
     const b = Array.isArray(base) ? base : [];
-    const key = arrayKey(b, ours, theirs);
+    const key = arrayKey(path, b, ours, theirs);
     if (key) {
       const map = (arr) => new Map(arr.map((o) => [String(o[key]), o]));
       const mb = map(b), mo = map(ours), mt = map(theirs);
@@ -14653,9 +14687,11 @@ function merge3(base, ours, theirs, path, ctx) {
       }
       return out;
     }
-    if ([...b, ...ours, ...theirs].every((x) => !x || typeof x !== 'object')) {
-      // Listen von Texten/Zahlen: Hinzufügen und Entfernen beider Seiten übernehmen
-      const has = (arr, x) => arr.some((y) => y === x);
+    const prim = [...b, ...ours, ...theirs].every((x) => !x || typeof x !== 'object');
+    if (prim || [...b, ...ours, ...theirs].every(isPlain)) {
+      // Listen von Texten/Zahlen (oder Einträgen ohne eindeutigen Schlüssel, nach Inhalt):
+      // Hinzufügen und Entfernen beider Seiten übernehmen
+      const has = prim ? (arr, x) => arr.some((y) => y === x) : (arr, x) => arr.some((y) => same(y, x));
       const removedByOurs = b.filter((x) => !has(ours, x));
       const out = theirs.filter((x) => !has(removedByOurs, x));
       ours.forEach((x) => { if (!has(b, x) && !has(out, x)) out.push(x); });
@@ -14700,7 +14736,7 @@ function syncMerge(baseObj, ours, theirs, choices = {}) {
   return { result: { ...ours, at: Date.now(), state, ls }, conflicts };
 }
 // — Konflikte verständlich benennen —
-const MERGE_FIELD = { note: 'Notiz', alarmCode: 'Stichwort', vehicle: 'Fahrzeug', location: 'Dienststelle', startAt: 'Beginn', endAt: 'Ende', colleagues: 'Besatzung', times: 'Zeiten', from: 'Start', to: 'Ziel', pzc: 'PZC', naca: 'NACA', einsatzart: 'Einsatzart', statKz: 'Statistik-KZ', lights: 'Blaulicht', favorite: 'Favorit', links: 'Links', extraVehicles: 'weitere Fahrzeuge', displayName: 'Anzeigename', places: 'Orte & Ziele', dienststellen: 'Dienststellen', alarmCodes: 'Stichwörter', pzcCodes: 'PZC-Liste', vehicleCategories: 'Fahrzeug-Icons', vehicleAssignments: 'Fahrzeug-Zuweisung' };
+const MERGE_FIELD = { note: 'Notiz', alarmCode: 'Stichwort', vehicle: 'Fahrzeug', location: 'Dienststelle', startAt: 'Beginn', endAt: 'Ende', colleagues: 'Besatzung', times: 'Zeiten', from: 'Start', to: 'Ziel', pzc: 'PZC', naca: 'NACA', einsatzart: 'Einsatzart', statKz: 'Statistik-KZ', lights: 'Blaulicht', favorite: 'Favorit', links: 'Medienberichte', press: 'Presseaussendungen', photos: 'Fotos', extraVehicles: 'weitere Fahrzeuge', displayName: 'Anzeigename', places: 'Orte & Ziele', dienststellen: 'Dienststellen', alarmCodes: 'Stichwörter', pzcCodes: 'PZC-Liste', vehicleCategories: 'Fahrzeug-Icons', vehicleAssignments: 'Fahrzeug-Zuweisung' };
 function mergeLabel(c, ours, theirs) {
   const p = c.path;
   const find = (root, segs) => { let cur = root; for (const s of segs) { if (cur === undefined || cur === null) return undefined; if (Array.isArray(cur) && s.includes('=')) { const [k, v] = s.split('='); cur = cur.find((o) => String(o[k]) === v); } else cur = cur[s]; } return cur; };

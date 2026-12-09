@@ -5222,3 +5222,7 @@ a.press-view.media-link .press-st { flex: 1; min-width: 0; }
 .ph-bar i { display: block; height: 100%; background: #34c759; border-radius: 3px; }
 .ph-usage.is-warn .ph-bar i { background: #ff9f0a; }
 .ph-usage.is-crit .ph-bar i { background: #ff3b30; }
+.ph-add-row { display: flex; gap: 8px; }
+.ph-add-row .press-add { flex: 1; min-width: 0; }
+.ph-url-row { display: flex; gap: 8px; margin-top: 8px; }
+.ph-url-row input { flex: 1; min-width: 0; }
