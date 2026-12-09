@@ -1,0 +1,96 @@
+// Fotos zum Einsatz: verschlüsselt im Fotospeicher des Workers (nachgebildet), Ansicht, Löschen,
+// Titelbild aus einem Bericht und Speicheranzeige. Alle Namen sind erfunden.
+const { test, expect } = require('@playwright/test');
+const { openApp, noErrors } = require('./helpers');
+
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+
+/** Nachgebildeter Worker: Fotos in einer Map, Aufrufe werden mitgeschrieben. */
+async function fakeWorker(page) {
+  const store = new Map();
+  const calls = [];
+  await page.route('https://sync.test/**', async (route) => {
+    const req = route.request();
+    const p = new URL(req.url()).pathname;
+    calls.push(p);
+    const json = (status, b) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(b) });
+    let m = p.match(/^\/sync\/photo\/(put|get)\/([A-Za-z0-9_-]{16,64})$/);
+    if (m && m[1] === 'put') { const b = req.postDataBuffer(); store.set(m[2], { b, at: Date.now() }); return json(201, { ok: true, id: m[2], size: b.length }); }
+    if (m) { const x = store.get(m[2]); return x ? route.fulfill({ status: 200, contentType: 'application/octet-stream', body: x.b }) : json(404, { error: 'not_found' }); }
+    if (p === '/sync/photo/usage') { let bytes = 0; store.forEach((x) => { bytes += x.b.length; }); return json(200, { count: store.size, bytes, cap: 9.5e9, free: 10e9, maxBytes: 3 << 20, today: store.size, dayMax: 200 }); }
+    if (p === '/sync/photo/list') return json(200, { items: [...store].map(([id, x]) => ({ id, size: x.b.length, at: x.at })) });
+    if (p === '/sync/photo/del') { const ids = JSON.parse(req.postData() || '{}').ids || []; ids.forEach((id) => store.delete(id)); return json(200, { ok: true, n: ids.length }); }
+    return json(200, {});
+  });
+  await page.route('https://worker.test/**', (route) => route.fulfill({ status: 200, contentType: 'image/png', body: PNG }));
+  await page.evaluate(async () => {
+    lsSet('etb_sync_url', 'https://sync.test'); lsSet('etb_sync_token', 't'.repeat(40));
+    await syncKeyStore(await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']));
+  });
+  return { store, calls };
+}
+
+test('Foto hinzufügen: verschlüsselt hochladen, im Einsatz zeigen, löschen', async ({ page }) => {
+  const errors = await openApp(page);
+  const w = await fakeWorker(page);
+  await page.evaluate(() => openIncidentDialog('s1', 'i1'));
+  await page.locator('#inc-photo-file').setInputFiles({ name: 'szene.png', mimeType: 'image/png', buffer: PNG });
+  await expect(page.locator('#inc-photos .ph-tile:not(.is-pending)')).toHaveCount(1);
+  await expect(page.locator('#inc-photos .ph-tile img')).toHaveAttribute('src', /^blob:/);
+  // Bild und Vorschau liegen verschlüsselt im Speicher (kein JPEG im Klartext)
+  expect(w.store.size).toBe(2);
+  for (const { b } of w.store.values()) { expect(b[0]).toBe(1); expect(b.subarray(13, 15).toString('hex')).not.toBe('ffd8'); }
+  await page.evaluate(() => saveIncident());
+  const photos = await page.evaluate(() => state.services[0].incidents.find((i) => i.id === 'i1').photos);
+  expect(photos).toHaveLength(1);
+  expect(Object.keys(photos[0]).sort()).toEqual(['at', 'h', 'id', 'size', 'w']);
+  // Gerät „vergessen“ → Ansicht lädt und entschlüsselt vom Worker
+  await page.evaluate(async () => { await caches.delete(PHOTO_CACHE); photoUrlMemo.clear(); openIncidentView('s1', 'i1'); });
+  const tile = page.locator('#dialog-incident-view .iv-photos .ph-tile');
+  await expect(tile.locator('img')).toHaveAttribute('src', /^blob:/);
+  await tile.click();
+  await expect(page.locator('.phv-ov .phv-img')).toHaveAttribute('src', /^blob:/);
+  page.once('dialog', (d) => d.accept());
+  await page.locator('.phv-ov #phv-del').click();
+  await expect(page.locator('.phv-ov')).toHaveCount(0);
+  await expect.poll(() => w.store.size).toBe(0);
+  expect(await page.evaluate(() => state.services[0].incidents.find((i) => i.id === 'i1').photos)).toBeUndefined();
+  noErrors(errors);
+});
+
+test('Bericht: Titelbild wird gefunden und auf Wunsch gesichert', async ({ page }) => {
+  const errors = await openApp(page);
+  const w = await fakeWorker(page);
+  await page.evaluate(() => {
+    lsSet('etb_dp_worker', 'https://worker.test'); lsSet('etb_dp_token', 'x'.repeat(32));
+    window.mediaFetch = async () => ({ title: 'Unfall auf der B54', site: 'Beispielblatt', date: '01.12.2026', description: '', image: 'https://img.example.org/b54.jpg' });
+    openIncidentDialog('s1', 'i2');
+  });
+  const dp = await page.evaluate(() => dpConfigured());
+  test.skip(!dp, 'Worker-Schlüssel heißen anders');
+  await page.evaluate(() => editIncLink(0, { autoLoad: true }));
+  await expect(page.locator('.media-ov #md-img')).toBeVisible();
+  await expect(page.locator('.media-ov #md-img-save')).toBeChecked();
+  await page.locator('.media-ov #md-save').click();
+  await expect(page.locator('#inc-photos .ph-tile:not(.is-pending)')).toHaveCount(1);
+  expect(w.store.size).toBe(2);
+  const ref = await page.evaluate(() => incPhotos[0]);
+  expect(ref.src).toBe('https://www.example.org/bericht');
+  // erneut öffnen: Titelbild schon gesichert → nicht noch einmal angehakt
+  await page.evaluate(() => editIncLink(0, { autoLoad: true }));
+  await expect(page.locator('.media-ov #md-img-save')).not.toBeChecked();
+  noErrors(errors);
+});
+
+test('Einstellungen: Fotospeicher-Anzeige und Aufräumen verwaister Fotos', async ({ page }) => {
+  const errors = await openApp(page);
+  const w = await fakeWorker(page);
+  w.store.set('verwaistesFoto000001', { b: Buffer.alloc(5000), at: Date.now() - 3 * 864e5 });
+  w.store.set('frischesFoto00000001', { b: Buffer.alloc(5000), at: Date.now() });
+  await page.evaluate(() => { const el = document.createElement('div'); el.id = 'phtest'; el.style.cssText = 'position:fixed;inset:0;z-index:99999;background:#fff'; el.innerHTML = '<div id="sy-photos"></div>'; document.body.appendChild(el); syncRenderPhotos(el); });
+  await expect(page.locator('#phtest .ph-usage')).toContainText('von 9,5 GB');
+  page.once('dialog', (d) => d.accept());
+  await page.locator('#phtest #sy-photo-clean').dispatchEvent('click');
+  await expect.poll(() => [...w.store.keys()]).toEqual(['frischesFoto00000001']);
+  noErrors(errors);
+});

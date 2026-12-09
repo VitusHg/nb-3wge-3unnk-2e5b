@@ -440,6 +440,7 @@ function normalizeState(s) {
       inc.from = txt(inc.from);
       inc.to = txt(inc.to);
       inc.links = objList(inc.links).map(linkClean).filter(Boolean);
+      { const ph = objList(inc.photos).map(photoClean).filter(Boolean); if (ph.length) inc.photos = ph; else delete inc.photos; }
       // Presseaussendungen (gesicherter Text – die Seiten verschwinden nach ca. 2 Wochen)
       const pr = objList(inc.press).map(pressClean).filter(Boolean);
       if (pr.length) inc.press = pr; else delete inc.press;
@@ -983,7 +984,185 @@ async function mediaFetch(url) {
       : d.error === 'not_html' ? 'Das ist keine Webseite (z. B. PDF) – bitte selbst ausfüllen.'
       : 'Keine Angaben gefunden – bitte selbst ausfüllen.');
   }
-  return { title: d.title || '', site: d.site || '', date: mediaDate(d.date), description: d.description || '' };
+  return { title: d.title || '', site: d.site || '', date: mediaDate(d.date), description: d.description || '', image: /^https:\/\//.test(d.image || '') ? d.image : '' };
+}
+
+// ── Fotos (z. B. Bilder der Feuerwehr vom Einsatz, eigene Fotos) ──────────────
+// Verkleinert (max. 2048 px), mit dem Sync-Schlüssel verschlüsselt und im R2-Speicher des Workers
+// abgelegt (Bindung PHOTOS). Im Tagebuch steht nur ein Verweis { id, w, h, at, size, src?, name? };
+// Vorschau (_t) und Bild liegen nach dem ersten Laden zusätzlich auf dem Gerät (Cache „etb-photos“).
+const PHOTO_CACHE = 'etb-photos';
+const PHOTO_MAX_EDGE = 2048, PHOTO_THUMB_EDGE = 360;
+const photoUrlMemo = new Map();
+function photosReady() { return syncOn(); }
+function photoClean(x) {
+  if (!x || typeof x !== 'object' || !/^[A-Za-z0-9_-]{16,60}$/.test(x.id || '')) return null;
+  const t = (v, n) => (typeof v === 'string' ? v.trim().slice(0, n) : '');
+  const o = { id: x.id, w: Math.round(+x.w) || 0, h: Math.round(+x.h) || 0, at: +x.at || 0, size: +x.size || 0 };
+  const src = t(x.src, 2000); if (/^https?:\/\//i.test(src)) o.src = src;
+  const name = t(x.name, 200); if (name) o.name = name;
+  return o;
+}
+async function photoDecode(blob) {
+  try { return await createImageBitmap(blob, { imageOrientation: 'from-image' }); } catch (_) { /* Rückfall */ }
+  const u = URL.createObjectURL(blob);
+  try { const im = new Image(); im.src = u; await im.decode(); return im; }
+  catch (_) { throw new Error('Dieses Bildformat kann der Browser nicht öffnen.'); }
+  finally { setTimeout(() => URL.revokeObjectURL(u), 2000); }
+}
+function photoScale(img, edge, q) {
+  const W = img.width, H = img.height, k = Math.min(1, edge / Math.max(W, H));
+  const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(W * k)); c.height = Math.max(1, Math.round(H * k));
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+  return new Promise((res, rej) => c.toBlob((b) => (b ? res({ blob: b, w: c.width, h: c.height }) : rej(new Error('Bild konnte nicht umgewandelt werden.'))), 'image/jpeg', q));
+}
+async function photoSeal(blob) {
+  const key = await syncKeyLoad();
+  if (!key) throw new Error('Sync-Schlüssel fehlt – bitte in „Konto & Sync“ neu anmelden.');
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, await blob.arrayBuffer()));
+  const out = new Uint8Array(13 + ct.length); out[0] = 1; out.set(iv, 1); out.set(ct, 13);
+  return out;
+}
+async function photoUnseal(buf) {
+  const key = await syncKeyLoad();
+  if (!key) throw new Error('Sync-Schlüssel fehlt – bitte in „Konto & Sync“ neu anmelden.');
+  const b = new Uint8Array(buf);
+  if (b[0] !== 1) throw new Error('Unbekanntes Fotoformat.');
+  try { return new Blob([await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.subarray(1, 13) }, key, b.subarray(13))], { type: 'image/jpeg' }); }
+  catch (_) { throw new Error('Foto lässt sich nicht entschlüsseln.'); }
+}
+function photoErrText(code, d = {}) {
+  return ({
+    photos_missing: 'Im Worker ist kein Fotospeicher eingerichtet (R2-Bindung „PHOTOS“) – oder der Worker ist noch nicht aktualisiert.',
+    photo_cap: 'Der Fotospeicher ist voll – die Grenze gegen Kosten ist erreicht. Bitte alte Fotos löschen.',
+    photo_day_limit: `Heute schon ${d.dayMax || 200} Fotos gesichert – morgen geht's weiter.`,
+    too_large: 'Das Foto ist zu groß.', unauthorized: 'Nicht angemeldet – bitte in „Konto & Sync“ neu anmelden.', not_found: 'Foto nicht (mehr) im Speicher.',
+  })[code] || 'Fotospeicher: ' + (code || 'Fehler');
+}
+async function photoRaw(op, id, body) {
+  const url = String(lsGet(SYNC_URL_KEY) || '').replace(/\/+$/, '') + '/sync/photo/' + op + '/' + id;
+  let res;
+  try { res = await fetch(url, { method: 'POST', cache: 'no-store', headers: { Authorization: 'Bearer ' + lsGet(SYNC_TOKEN_KEY), ...(body ? { 'Content-Type': 'application/octet-stream' } : {}) }, body }); }
+  catch (_) { throw new Error('Worker nicht erreichbar.'); }
+  if (!res.ok) { let d = {}; try { d = await res.json(); } catch (_) { /* leer */ } const e = new Error(photoErrText(d.error, d)); e.code = d.error; e.status = res.status; throw e; }
+  return res;
+}
+let photoUsageMemo = null;
+async function photoUsageGet(force = false) {
+  if (!force && photoUsageMemo && Date.now() - photoUsageMemo.t < 60000) return photoUsageMemo.v;
+  try { const v = await syncApi('/sync/photo/usage'); photoUsageMemo = { t: Date.now(), v }; return v; }
+  catch (e) { if (e.code === 'not_found' || e.code === 'photos_missing') { const x = new Error(photoErrText('photos_missing')); x.code = 'photos_missing'; throw x; } throw e; }
+}
+async function photoCachePut(id, blob) { try { await (await caches.open(PHOTO_CACHE)).put('./__p/' + id, new Response(blob, { headers: { 'Content-Type': 'image/jpeg' } })); } catch (_) { /* nur Zwischenspeicher */ } }
+/** Bild (Blob) → verkleinern, verschlüsseln, hochladen → Verweis fürs Tagebuch. */
+async function photoAddBlob(blob, meta = {}) {
+  if (!photosReady()) throw new Error('Fotos sichern braucht „Konto & Sync“ (Einstellungen).');
+  await photoUsageGet();
+  const img = await photoDecode(blob);
+  const full = await photoScale(img, PHOTO_MAX_EDGE, 0.82), th = await photoScale(img, PHOTO_THUMB_EDGE, 0.72);
+  if (img.close) img.close();
+  const id = b64u(crypto.getRandomValues(new Uint8Array(15)));
+  await photoRaw('put', id, await photoSeal(full.blob));
+  await photoRaw('put', id + '_t', await photoSeal(th.blob));
+  photoUsageMemo = null;
+  await Promise.all([photoCachePut(id, full.blob), photoCachePut(id + '_t', th.blob)]);
+  return photoClean({ id, w: full.w, h: full.h, at: Date.now(), size: full.blob.size + th.blob.size, src: meta.src, name: meta.name });
+}
+/** Bild einer Webseite (z. B. Titelbild eines Berichts) über den Worker holen und sichern. */
+async function photoAddFromUrl(imgUrl, meta = {}) {
+  const base = workerBase();
+  if (!base || !dpConfigured()) throw new Error('Bilder holen geht über deinen Worker (Einstellungen → Dienstplan).');
+  let res;
+  try { res = await fetch(base + '/pic?u=' + encodeURIComponent(imgUrl), { headers: { Authorization: 'Bearer ' + dpConfig().token }, cache: 'no-store' }); }
+  catch (_) { throw new Error('Worker nicht erreichbar.'); }
+  if (!res.ok) {
+    let d = {}; try { d = await res.json(); } catch (_) { /* leer */ }
+    throw new Error(d.error === 'not_found' ? 'Dein Worker kennt das Bilderholen noch nicht – bitte den Worker aktualisieren.' : d.error === 'not_image' ? 'Unter der Adresse liegt kein Bild.' : d.error === 'too_large' ? 'Das Bild ist zu groß.' : 'Bild konnte nicht geladen werden.');
+  }
+  return photoAddBlob(await res.blob(), { src: meta.src || imgUrl, name: meta.name });
+}
+/** Bild als Objekt-Adresse (aus dem Gerät, sonst vom Worker). thumb: kleine Vorschau. */
+async function photoObjectUrl(id, thumb = false) {
+  const key = id + (thumb ? '_t' : '');
+  if (photoUrlMemo.has(key)) return photoUrlMemo.get(key);
+  const job = (async () => {
+    let blob = null;
+    try { const r = await (await caches.open(PHOTO_CACHE)).match('./__p/' + key); if (r) blob = await r.blob(); } catch (_) { /* weiter */ }
+    if (!blob) { blob = await photoUnseal(await (await photoRaw('get', key)).arrayBuffer()); photoCachePut(key, blob); }
+    return URL.createObjectURL(blob);
+  })();
+  photoUrlMemo.set(key, job);
+  job.catch(() => photoUrlMemo.delete(key));
+  return job;
+}
+async function photoDeleteIds(ids) {
+  if (!ids.length || !photosReady()) return;
+  const all = ids.flatMap((id) => [id, id + '_t']);
+  try { await syncApi('/sync/photo/del', { ids: all }); photoUsageMemo = null; } catch (_) { /* bleibt liegen – „Aufräumen“ erwischt es */ }
+  try { const c = await caches.open(PHOTO_CACHE); await Promise.all(all.map((k) => c.delete('./__p/' + k))); } catch (_) { /* egal */ }
+  all.forEach((k) => photoUrlMemo.delete(k));
+}
+/** Vorschaubilder in einem Bereich nachladen (<img data-photo="id">). */
+function photoHydrate(root) {
+  root.querySelectorAll('img[data-photo]:not([src])').forEach((img) => {
+    photoObjectUrl(img.dataset.photo, img.dataset.full !== '1').then((u) => { img.src = u; img.closest('.ph-tile')?.classList.remove('is-loading'); })
+      .catch(() => { img.closest('.ph-tile')?.classList.add('is-broken'); img.closest('.ph-tile')?.classList.remove('is-loading'); });
+  });
+}
+function photoGridHtml(list, { edit = false } = {}) {
+  return `<div class="ph-grid">${list.map((x, i) => x.pending
+    ? `<div class="ph-tile is-loading is-pending"><span class="ph-spin" aria-hidden="true"></span><small>${escHtml(x.pending)}</small></div>`
+    : `<button type="button" class="ph-tile is-loading" data-photo-i="${i}" aria-label="Foto ${i + 1} öffnen"><img data-photo="${escHtml(x.id)}" alt="">${x.src ? '<span class="ph-src" aria-hidden="true">🔗</span>' : ''}${edit ? `<span class="ph-x" data-photo-del="${i}" role="button" aria-label="Foto entfernen">✕</span>` : ''}</button>`).join('')}</div>`;
+}
+/** Vollbild-Ansicht mit Blättern. onDelete(i) entfernt (optional). */
+function openPhotoViewer(list, start = 0, { onDelete } = {}) {
+  const items = list.filter((x) => x && x.id);
+  if (!items.length) return;
+  let i = Math.max(0, Math.min(start, items.length - 1));
+  document.querySelectorAll('.phv-ov').forEach((x) => x.remove());
+  const ov = document.createElement('div');
+  ov.className = 'phv-ov';
+  ov.innerHTML = `<div class="phv-top"><span class="phv-n"></span><button type="button" class="phv-x" aria-label="Schließen">✕</button></div>
+    <div class="phv-stage"><img class="phv-img" alt=""><span class="phv-load ph-spin"></span></div>
+    <button type="button" class="phv-nav is-prev" aria-label="Vorheriges">‹</button><button type="button" class="phv-nav is-next" aria-label="Nächstes">›</button>
+    <div class="phv-bar"><a class="phv-src" hidden></a><span class="phv-sp"></span><button type="button" class="phv-btn" id="phv-save">Sichern</button>${onDelete ? '<button type="button" class="phv-btn is-del" id="phv-del">Löschen</button>' : ''}</div>`;
+  document.body.appendChild(ov);
+  const img = ov.querySelector('.phv-img');
+  const show = () => {
+    const x = items[i];
+    ov.querySelector('.phv-n').textContent = items.length > 1 ? `${i + 1} / ${items.length}` : '';
+    ov.querySelectorAll('.phv-nav').forEach((b) => { b.hidden = items.length < 2; });
+    const a = ov.querySelector('.phv-src');
+    a.hidden = !x.src;
+    if (x.src) { a.outerHTML = `<a class="phv-src" ${dpLinkAttrs(x.src)}>🔗 ${escHtml(x.name || hostOf(x.src) || 'Quelle')}</a>`; }
+    img.removeAttribute('src'); ov.classList.add('is-loading');
+    photoObjectUrl(x.id, true).then((u) => { if (items[i] === x && !img.src) img.src = u; }).catch(() => {});
+    photoObjectUrl(x.id).then((u) => { if (items[i] === x) { img.src = u; ov.classList.remove('is-loading'); } })
+      .catch((e) => { if (items[i] === x) { ov.classList.remove('is-loading'); toast(e.message || 'Foto nicht ladbar.', 'error', 4000); } });
+  };
+  const go = (d) => { i = (i + d + items.length) % items.length; show(); };
+  const close = () => { ov.classList.add('closing'); setTimeout(() => ov.remove(), 180); document.removeEventListener('keydown', key); };
+  const key = (e) => { if (e.key === 'Escape') close(); else if (e.key === 'ArrowLeft') go(-1); else if (e.key === 'ArrowRight') go(1); };
+  document.addEventListener('keydown', key);
+  ov.querySelector('.phv-x').onclick = close;
+  ov.querySelector('.is-prev').onclick = () => go(-1);
+  ov.querySelector('.is-next').onclick = () => go(1);
+  let tx = null;
+  ov.querySelector('.phv-stage').addEventListener('touchstart', (e) => { tx = e.touches.length === 1 ? e.touches[0].clientX : null; }, { passive: true });
+  ov.querySelector('.phv-stage').addEventListener('touchend', (e) => { if (tx === null) return; const dx = e.changedTouches[0].clientX - tx; if (Math.abs(dx) > 50 && items.length > 1) go(dx < 0 ? 1 : -1); tx = null; });
+  ov.querySelector('#phv-save').onclick = async () => {
+    try { const u = await photoObjectUrl(items[i].id); const b = await (await fetch(u)).blob(); await saveFile(b, `einsatzfoto-${new Date(items[i].at || Date.now()).toISOString().slice(0, 10)}-${i + 1}.jpg`, 'Foto'); }
+    catch (e) { toast(e.message || 'Speichern nicht möglich.', 'error'); }
+  };
+  const del = ov.querySelector('#phv-del');
+  if (del) del.onclick = () => {
+    if (!confirm('Dieses Foto löschen? Es wird auch aus dem Fotospeicher entfernt.')) return;
+    const x = items[i]; onDelete(x); items.splice(i, 1);
+    if (!items.length) { close(); return; }
+    i = Math.min(i, items.length - 1); show();
+  };
+  show();
 }
 /** Ansicht im Einsatz: Berichte mit Notiz aufklappbar, sonst direkt als Link-Zeile. */
 function linksViewHtml(links) {
@@ -997,7 +1176,7 @@ function linksViewHtml(links) {
   }).join('');
 }
 /** Editor für einen Medienbericht. done(entry|null, {deleted}) */
-function openMediaEditor(entry, done, { autoLoad = false, isNew = false } = {}) {
+function openMediaEditor(entry, done, { autoLoad = false, isNew = false, imgSaved = false } = {}) {
   const e = { ...(entry || {}) };
   document.querySelectorAll('.press-ov').forEach((x) => x.remove());
   const ov = document.createElement('div');
@@ -1016,6 +1195,7 @@ function openMediaEditor(entry, done, { autoLoad = false, isNew = false } = {}) 
       <input type="text" id="md-date" placeholder="TT.MM.JJJJ" value="${escHtml(e.date || '')}" autocomplete="off">
       <label class="fg-label" for="md-note">Notiz / Auszug</label>
       <textarea id="md-note" class="ta-grow" rows="4" placeholder="Eigene Notiz oder ein kurzer Auszug aus dem Bericht">${escHtml(e.note || '')}</textarea>
+      <div class="md-img" id="md-img" hidden><img alt="" referrerpolicy="no-referrer"><label class="md-img-tog"><input type="checkbox" id="md-img-save"><span><b>📷 Titelbild sichern</b><small>verschlüsselt in deinem Fotospeicher – bleibt, auch wenn der Artikel verschwindet</small></span></label></div>
     </div>
     <div class="dialog-footer"><button type="button" class="btn-secondary" id="md-load">Ausfüllen</button>${isNew ? '' : '<button type="button" class="btn-danger" id="md-del">Entfernen</button>'}<button type="button" class="btn-primary" id="md-save">Speichern</button></div>
   </div>`;
@@ -1033,6 +1213,11 @@ function openMediaEditor(entry, done, { autoLoad = false, isNew = false } = {}) 
       if (d.date && !$('md-date').value.trim()) $('md-date').value = d.date;
       if (d.site && (!$('md-name').value.trim() || $('md-name').value.trim() === portalName(e.url))) $('md-name').value = d.site;
       if (d.description && !$('md-note').value.trim()) { $('md-note').value = d.description; autoGrowTa($('md-note')); }
+      if (d.image && photosReady()) {
+        const box = $('md-img'); box.hidden = false; box.dataset.src = d.image;
+        box.querySelector('img').src = d.image; box.querySelector('img').onerror = function () { this.hidden = true; };
+        $('md-img-save').checked = !imgSaved;
+      }
       status(d.title ? '✓ Ausgefüllt – prüfen und speichern.' : 'Nur teilweise gefunden – bitte ergänzen.', d.title ? 'ok' : '');
     } catch (err) { if (ov.isConnected) status(err.message, err.code === 'no_worker' ? '' : 'err'); }
     finally { b.disabled = false; b.textContent = 'Ausfüllen'; }
@@ -1042,7 +1227,8 @@ function openMediaEditor(entry, done, { autoLoad = false, isNew = false } = {}) 
   ov.addEventListener('click', (ev) => { if (ev.target === ov) close(); });
   $('md-save').onclick = () => {
     const out = linkClean({ ...e, name: $('md-name').value, title: $('md-title').value, date: $('md-date').value, note: $('md-note').value, at: e.at || Date.now() });
-    saved = true; close(); done(out, {});
+    const ib = $('md-img');
+    saved = true; close(); done(out, { saveImage: !ib.hidden && $('md-img-save').checked ? ib.dataset.src : '' });
   };
   const del = $('md-del');
   if (del) del.onclick = () => { if (!confirm('Diesen Link entfernen?')) return; saved = true; close(); done(null, { deleted: true }); };
@@ -1838,7 +2024,7 @@ function renderIncidentView() {
     ])
     + (Object.keys(inc.times || {}).length ? group('Zeiten', [incTimesViewHtml(inc.times)]) : '')
     + (inc.from || inc.to ? group('Transport', [`<div class="iv-route"><span><i class="route-dot is-from"></i>${inc.from ? `<span class="crew-link" role="button" data-place="${escHtml(inc.from)}">${escHtml(inc.from)}</span>` : '—'}</span><span><i class="route-dot is-to"></i>${inc.to ? `<span class="crew-link" role="button" data-place="${escHtml(inc.to)}">${escHtml(inc.to)}</span>` : '—'}</span></div>`, `<button type="button" class="iv-jump" data-ff-svc="${escHtml(svc.id)}" data-ff-inc="${escHtml(inc.id)}">🛣️ ${inc.ff ? `Fernfahrt · ${inc.ff.km ? inc.ff.km + ' km' : 'Formular'}` : 'Fernfahrt abrechnen'}<span aria-hidden="true">›</span></button>`]) : '')
-    + ((inc.links || []).length || (inc.press || []).length ? group('Medien & Berichte', [`<div class="press-list is-view">${pressViewHtml(inc.press || [])}${linksViewHtml(inc.links || [])}</div>`]) : '')
+    + ((inc.links || []).length || (inc.press || []).length || (inc.photos || []).length ? group('Medien & Berichte', [`<div class="press-list is-view">${pressViewHtml(inc.press || [])}${linksViewHtml(inc.links || [])}</div>${(inc.photos || []).length ? `<div class="iv-photos">${photoGridHtml(inc.photos)}</div>` : ''}`]) : '')
     + (inc.note ? group('Notiz', [`<details class="press-view iv-note-card" open><summary><span class="press-ic" aria-hidden="true">📝</span><span class="press-st"><b>Notiz</b><small>${escHtml(shortNote(inc.note, 90))}</small></span></summary><div class="iv-note press-text">${linkifyHtml(inc.note)}</div></details>`]) : '')
     + (svc.isSeg
       ? group('SEG', [
@@ -1870,10 +2056,23 @@ function renderIncidentView() {
     </div>`);
     document.getElementById('btn-iv-dup').onclick = () => {
       closeDialog('dialog-incident-view');
-      const copy = { ...inc, pzc: { ...(inc.pzc || {}) }, extraVehicles: [...(inc.extraVehicles || [])], note: '', favorite: false };
+      const copy = { ...inc, pzc: { ...(inc.pzc || {}) }, extraVehicles: [...(inc.extraVehicles || [])], note: '', favorite: false, photos: undefined };
       setTimeout(() => openIncidentDialog(svc.id, null, { prefill: copy }), 280);
     };
     document.getElementById('btn-iv-move').onclick = () => openMoveIncident(svc.id, inc.id);
+  }
+  const phBox = body.querySelector('.iv-photos');
+  if (phBox) {
+    photoHydrate(phBox);
+    phBox.querySelectorAll('[data-photo-i]').forEach((b) => b.addEventListener('click', () => openPhotoViewer(inc.photos, +b.dataset.photoI, {
+      onDelete: (x) => {
+        inc.photos = (inc.photos || []).filter((y) => y !== x);
+        if (!inc.photos.length) delete inc.photos;
+        saveState();
+        if (!photoRefCount(x.id)) photoDeleteIds([x.id]);
+        renderIncidentView();
+      },
+    })));
   }
   const favBtn = document.getElementById('btn-iv-fav');
   if (favBtn) favBtn.onclick = () => toggleFavorite(svc.id, inc.id);
@@ -2776,7 +2975,41 @@ function openIncidentDialog(serviceId, incidentId, opts = {}) {
 let incTimes = {};
 let incLinks = [];
 let incPress = [];
+let incPhotos = [];     // gesicherte Fotos (Verweise) + Platzhalter { pending: 'Text', job }
+let incPhotosOrig = []; // ids beim Öffnen – was danach fehlt, wird beim Speichern gelöscht
 function renderIncPress() { renderIncMedia(); }
+function renderIncPhotos() {
+  const box = document.getElementById('inc-photos');
+  if (!box) return;
+  box.hidden = !incPhotos.length;
+  box.innerHTML = incPhotos.length ? photoGridHtml(incPhotos, { edit: true }) : '';
+  photoHydrate(box);
+  box.querySelectorAll('[data-photo-i]').forEach((b) => b.addEventListener('click', (e) => {
+    const del = e.target.closest('[data-photo-del]');
+    if (del) { e.stopPropagation(); incPhotos.splice(+del.dataset.photoDel, 1); renderIncPhotos(); return; }
+    const done = incPhotos.filter((x) => !x.pending);
+    openPhotoViewer(done, done.indexOf(incPhotos[+b.dataset.photoI]), { onDelete: (x) => { const j = incPhotos.indexOf(x); if (j >= 0) incPhotos.splice(j, 1); renderIncPhotos(); } });
+  }));
+}
+/** Foto im Formular sichern (Platzhalter, bis der Upload fertig ist). */
+function incPhotoRun(label, make) {
+  const ph = { pending: label };
+  incPhotos.push(ph); renderIncPhotos(); setIncSection('links', true);
+  ph.job = make().then((ref) => { const j = incPhotos.indexOf(ph); if (j >= 0) incPhotos[j] = ref; toast('📷 Foto gesichert.', 'success', 1800); })
+    .catch((err) => { const j = incPhotos.indexOf(ph); if (j >= 0) incPhotos.splice(j, 1); toast(err.message || 'Foto konnte nicht gesichert werden.', 'error', 5000); })
+    .finally(renderIncPhotos);
+  return ph.job;
+}
+function incPhotoFromUrl(imgUrl, meta) {
+  if (incPhotos.some((x) => x.src && x.src === meta.src)) return;
+  return incPhotoRun('Titelbild …', () => photoAddFromUrl(imgUrl, meta));
+}
+async function incPhotoFiles(files) {
+  const list = [...(files || [])].filter((f) => /^image\//.test(f.type) || /\.(jpe?g|png|webp|heic|heif|gif)$/i.test(f.name));
+  if (!list.length) return;
+  if (!photosReady()) { toast('Fotos sichern braucht „Konto & Sync“ (Einstellungen).', 'info', 4000); return; }
+  for (const f of list) await incPhotoRun('Lädt …', () => photoAddBlob(f));
+}
 /** Einsatz-Formular: Presseaussendungen (immer zuerst) und Medienberichte in einer Liste. */
 function renderIncMedia() {
   const box = document.getElementById('inc-media');
@@ -2804,7 +3037,15 @@ function setupIncExtras(inc) {
   incTimeSel = null;
   incLinks = ((inc && inc.links) || []).map((l) => ({ ...l }));
   incPress = ((inc && inc.press) || []).map((p) => ({ ...p }));
+  incPhotos = ((inc && inc.photos) || []).map((p) => ({ ...p }));
+  incPhotosOrig = incPhotos.map((p) => p.id);
   renderIncPress();
+  renderIncPhotos();
+  const pBtn = document.getElementById('btn-photo-add'), pIn = document.getElementById('inc-photo-file');
+  if (pBtn && pIn) {
+    pBtn.onclick = () => { if (!photosReady()) { toast('Fotos sichern braucht „Konto & Sync“ (Einstellungen) – dort liegt dein verschlüsselter Fotospeicher.', 'info', 4500); return; } pIn.value = ''; pIn.click(); };
+    pIn.onchange = () => incPhotoFiles(pIn.files);
+  }
   document.getElementById('btn-press-add').onclick = () => addIncPress({});
   renderIncTimes();
   // Start → Ziel
@@ -2853,7 +3094,7 @@ function setupIncExtras(inc) {
   url.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } };
   renderIncLinks();
   // Start/Ziel und Links nur aufgeklappt, wenn etwas drinsteht
-  setIncSection('links', incLinks.length > 0 || incPress.length > 0);
+  setIncSection('links', incLinks.length > 0 || incPress.length > 0 || incPhotos.length > 0);
 }
 function setIncSection(name, open) {
   const sec = document.querySelector(`.inc-sec[data-sec="${name}"]`);
@@ -2989,14 +3230,18 @@ function resetLinkForm() {
 function editIncLink(i, opts = {}) {
   const l = incLinks[i];
   if (!l) return;
-  openMediaEditor(l, (out, { deleted } = {}) => {
+  openMediaEditor(l, (out, { deleted, saveImage } = {}) => {
     if (deleted) incLinks.splice(i, 1);
     else if (out) incLinks[i] = out;
     else return;
     renderIncLinks();
-  }, opts);
+    if (out && saveImage) incPhotoFromUrl(saveImage, { src: out.url, name: out.title || out.name });
+  }, { ...opts, imgSaved: incPhotos.some((x) => x.src && x.src === l.url) });
 }
 function renderIncLinks() { renderIncMedia(); }
+/** Wie oft ein Foto im Tagebuch vorkommt (z. B. nach dem Duplizieren nicht gleich löschen). */
+function photoRefCount(id) { let n = 0; (state.services || []).forEach((s) => (s.incidents || []).forEach((i) => (i.photos || []).forEach((p) => { if (p.id === id) n++; }))); return n; }
+function photoAllRefs() { const s = new Set(); (state.services || []).forEach((v) => (v.incidents || []).forEach((i) => (i.photos || []).forEach((p) => s.add(p.id)))); return s; }
 
 /** Nur Ziffern zulassen (iOS ignoriert keypress-Filter zuverlässig nicht). */
 function digitsOnly(el, max, allowed = /[0-9]/) {
@@ -3216,6 +3461,7 @@ function focusNextCodeField(from) {
 }
 
 function saveIncident() {
+  if (incPhotos.some((x) => x.pending)) { toast('Einen Moment – Fotos werden noch gesichert …', 'info'); return; }
   const keyword = document.getElementById('inc-keyword').value.trim();
   const note = document.getElementById('inc-note').value.trim();
   const diag = document.getElementById('pzc-diag').value.trim();
@@ -3228,7 +3474,8 @@ function saveIncident() {
   if (einsatzart === null) { toast('Unbekannte Einsatzart – bitte ID prüfen oder über die Suche wählen.', 'error'); document.getElementById('inc-einsatzart').focus(); return; }
   if (statKz === null) { toast('Unbekannte Statistikkennzahl – bitte ID prüfen oder über die Suche wählen.', 'error'); document.getElementById('inc-statkz').focus(); return; }
   const fields = { alarmCode: keyword, lights: incLights, note, pzc: { diag, age, prio }, naca: nacaVal, einsatzart, statKz, extraVehicles: [...incExtraVehicles],
-    times: { ...incTimes }, from: document.getElementById('inc-from').value.trim(), to: document.getElementById('inc-to').value.trim(), links: incLinks.map((l) => ({ ...l })), press: incPress.map((p) => ({ ...p })) };
+    times: { ...incTimes }, from: document.getElementById('inc-from').value.trim(), to: document.getElementById('inc-to').value.trim(), links: incLinks.map((l) => ({ ...l })), press: incPress.map((p) => ({ ...p })), photos: incPhotos.map(photoClean).filter(Boolean) };
+  if (!fields.photos.length) fields.photos = undefined;
   // halb eingegebener Link: mitnehmen statt verlieren
   const pendingUrl = document.getElementById('inc-link-url').value.trim();
   if (/^https?:\/\//i.test(pendingUrl) && !fields.links.some((l) => l.url === pendingUrl)) fields.links.push({ url: pendingUrl, name: document.getElementById('inc-link-name').value.trim() || portalName(pendingUrl) });
@@ -3257,6 +3504,9 @@ function saveIncident() {
   const inc = incDialogIncidentId ? svc.incidents.find((i) => i.id === incDialogIncidentId) : null;
   if (inc) Object.assign(inc, fields);
   else svc.incidents.push({ id: uid(), createdAt: new Date().toISOString(), favorite: false, ...fields });
+  if (inc && !fields.photos) delete inc.photos;
+  { const keep = new Set(incPhotos.map((x) => x.id)); const gone = incPhotosOrig.filter((id) => !keep.has(id) && !photoRefCount(id)); if (gone.length) photoDeleteIds(gone); }
+  incPhotosOrig = incPhotos.map((x) => x.id);
   saveState(); closeDialog('dialog-incident');
   refreshIncidentViews();
 }
@@ -6233,7 +6483,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 219;
+const APP_VERSION = 220;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',
@@ -15191,6 +15441,10 @@ function settingsPageKonto(el, title) {
         </div>
         <p class="set-group-footer is-keep">Alle Dienste aus dem Tagebuch: Besatzung, Tagesdienstplan-Link, Einsätze mit den gewählten Zusatzinfos und der Verlauf im Dienstplan, dazu geplante Dienste aus dem Dienstplan. Geänderte Termine bekommen eine neue Version, damit der Kalender sie übernimmt – Outlook ruft Abos trotzdem nur alle paar Stunden ab. Derselbe Link gilt auf allen angemeldeten Geräten; wer ihn hat, kann den Kalender lesen.</p>
 
+        <div class="set-group-header">Fotos</div>
+        <div class="set-group" id="sy-photos"><div class="set-row"><span class="set-row-text set-row-sub">Wird geladen …</span></div></div>
+        <p class="set-group-footer is-keep">Einsatzfotos liegen verkleinert und Ende-zu-Ende verschlüsselt im Cloudflare-Speicher (R2) deines Workers. Bis 10 GB kostenlos – der Worker nimmt höchstens 9,5 GB an und schickt dir bei 80 % und 90 % eine Push-Nachricht. Nicht im „Als Bild teilen“.</p>
+
         <div class="set-group-header">Datensicherung</div>
         <div class="set-group" id="sy-versions"><button type="button" class="set-row set-action" id="sy-load-versions"><span class="set-row-text set-row-title">Frühere Stände anzeigen</span></button></div>
         <p class="set-group-footer is-keep" id="sy-storage"></p>
@@ -15217,6 +15471,50 @@ function settingsPageKonto(el, title) {
   syncRenderTotp(el);
   syncRenderSessions(el);
   syncRenderCal(el);
+  syncRenderPhotos(el);
+}
+function fmtBytes(n) {
+  n = +n || 0;
+  if (n >= 1e9) return (n / 1e9).toLocaleString('de-AT', { maximumFractionDigits: 2 }) + ' GB';
+  if (n >= 1e6) return (n / 1e6).toLocaleString('de-AT', { maximumFractionDigits: 1 }) + ' MB';
+  return Math.max(0, Math.round(n / 1e3)).toLocaleString('de-AT') + ' kB';
+}
+async function syncRenderPhotos(el) {
+  const box = el.querySelector('#sy-photos');
+  if (!box) return;
+  let u;
+  try { u = await photoUsageGet(true); }
+  catch (e) { if (box.isConnected) box.innerHTML = `<div class="set-row"><span class="set-row-text"><span class="set-row-title">Fotospeicher nicht verfügbar</span><span class="set-row-sub">${escHtml(e.message)}</span></span></div>`; return; }
+  if (!box.isConnected) return;
+  const pct = u.cap ? Math.min(100, (u.bytes / u.cap) * 100) : 0;
+  const lvl = pct >= 90 ? ' is-crit' : pct >= 80 ? ' is-warn' : '';
+  const local = photoAllRefs().size;
+  box.innerHTML = `<div class="set-row ph-usage${lvl}"><span class="set-row-text"><span class="set-row-title">${escHtml(fmtBytes(u.bytes))} von ${escHtml(fmtBytes(u.cap))}</span>
+      <span class="ph-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}"><i style="width:${pct.toFixed(1)}%"></i></span>
+      <span class="set-row-sub">${local} Foto${local === 1 ? '' : 's'} im Tagebuch · heute ${Math.ceil((u.today || 0) / 2)} von ${Math.floor((u.dayMax || 200) / 2)} gesichert · kostenlos bis ${escHtml(fmtBytes(u.free || 10e9))}</span></span></div>
+    <button type="button" class="set-row set-action" id="sy-photo-clean"><span class="set-row-text"><span class="set-row-title">Aufräumen</span><span class="set-row-sub">Fotos löschen, die in keinem Einsatz mehr vorkommen</span></span></button>`;
+  box.querySelector('#sy-photo-clean').onclick = () => photoCleanup(el);
+}
+/** Fotos im Speicher, auf die kein Einsatz mehr verweist, löschen (nach Rückfrage). */
+async function photoCleanup(el) {
+  const btn = el && el.querySelector('#sy-photo-clean');
+  if (btn) btn.disabled = true;
+  try {
+    if (lsGet(SYNC_DIRTY_KEY) === '1') await syncNow({ quiet: true });
+    const { items = [] } = await syncApi('/sync/photo/list');
+    const refs = photoAllRefs();
+    const day = 864e5;
+    // frisch hochgeladene (< 1 Tag) bleiben – evtl. gerade in einem offenen Formular
+    const orphan = items.filter((x) => !refs.has(String(x.id).replace(/_t$/, '')) && Date.now() - (+x.at || 0) > day);
+    if (!orphan.length) { toast('Alles aufgeräumt – keine verwaisten Fotos.', 'success'); return; }
+    const size = orphan.reduce((a, x) => a + (+x.size || 0), 0);
+    const n = orphan.filter((x) => !/_t$/.test(x.id)).length || orphan.length;
+    if (!confirm(`${n} Foto${n === 1 ? '' : 's'} (${fmtBytes(size)}) kommen in keinem Einsatz mehr vor. Endgültig löschen?`)) return;
+    for (let i = 0; i < orphan.length; i += 100) await syncApi('/sync/photo/del', { ids: orphan.slice(i, i + 100).map((x) => x.id) });
+    photoUsageMemo = null;
+    toast(`${n} Foto${n === 1 ? '' : 's'} gelöscht.`, 'success');
+  } catch (e) { toast(e.message || 'Aufräumen fehlgeschlagen.', 'error'); }
+  finally { if (btn) btn.disabled = false; if (el) syncRenderPhotos(el); }
 }
 /** Gerätenamen an den Server melden (benennt die Sitzung um). */
 async function syncSendDevice(el) {
