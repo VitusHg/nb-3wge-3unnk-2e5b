@@ -5224,8 +5224,6 @@ a.press-view.media-link .press-st { flex: 1; min-width: 0; }
 .ph-usage.is-crit .ph-bar i { background: #ff3b30; }
 .ph-add-row { display: flex; gap: 8px; }
 .ph-add-row .press-add { flex: 1; min-width: 0; }
-.ph-url-row { display: flex; gap: 8px; margin-top: 8px; }
-.ph-url-row input { flex: 1; min-width: 0; }
 .gal-inc { margin-bottom: 12px; }
 .gal-cap { display: flex; align-items: baseline; gap: 8px; width: 100%; background: none; border: 0; padding: 4px 2px 8px; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .gal-cap b { font-size: 15px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -5234,3 +5232,16 @@ a.press-view.media-link .press-st { flex: 1; min-width: 0; }
 .phv-cap { flex: 1; min-width: 0; margin: 0 10px; font-size: 13px; opacity: .85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hl-seg { grid-template-columns: repeat(3, minmax(0, 1fr)); max-width: 620px; }
 @media (max-width: 520px) { .hl-seg .hl-long { display: none; } .hl-seg button { font-size: 13px; padding: 7px 4px; } }
+
+/* Eine Link-Eingabe für Bericht, Presseaussendung und Foto */
+.link-add-in { display: flex; gap: 8px; align-items: center; }
+.link-add-in input { flex: 1; min-width: 0; }
+.link-add-in .btn-secondary { flex: none; white-space: nowrap; }
+.link-add-in .btn-secondary[hidden] { display: none; }
+/* Bearbeiten von Berichten/Aussendungen: am Desktop großzügig */
+@media (min-width: 900px) and (min-height: 600px) {
+  .press-ov .press-box { width: min(880px, 92vw); max-width: none; max-height: 92vh; }
+  .press-ov .press-box .lp-body { padding: 14px 22px 20px !important; }
+  .press-ov .press-box textarea { min-height: 38vh; font-size: 15px; line-height: 1.5; }
+  .press-ov .md-img img { max-height: 320px; }
+}

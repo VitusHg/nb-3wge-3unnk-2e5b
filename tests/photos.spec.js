@@ -100,33 +100,46 @@ test('Einstellungen: Fotospeicher-Anzeige und Aufräumen verwaister Fotos', asyn
   noErrors(errors);
 });
 
-test('Foto per Link: direkter Bildlink und Seite mit Titelbild', async ({ page }) => {
+test('Eine Link-Eingabe: Bildlink wird Foto, Polizei-Link Presseaussendung, sonst Bericht', async ({ page }, info) => {
   const errors = await openApp(page);
   const w = await fakeWorker(page);
-  // Seite statt Bild: Worker meldet not_image → Titelbild der Seite wird geholt
-  await page.unroute('https://worker.test/**');
-  await page.route('https://worker.test/**', (route) => {
-    const u = new URL(route.request().url()).searchParams.get('u') || '';
-    if (/\.html$/.test(u)) return route.fulfill({ status: 415, contentType: 'application/json', body: '{"error":"not_image"}' });
-    return route.fulfill({ status: 200, contentType: 'image/png', body: PNG });
-  });
   await page.evaluate(() => {
     lsSet('etb_dp_worker', 'https://worker.test'); lsSet('etb_dp_token', 'x'.repeat(32));
-    window.mediaFetch = async () => ({ title: 'Einsatz der Feuerwehr', site: 'FF Musterdorf', image: 'https://img.example.org/szene.jpg' });
+    window.mediaFetch = async () => ({ title: 'Einsatz der Feuerwehr', site: 'FF Musterdorf' });
     openIncidentDialog('s1', 'i3');
     setIncSection('links', true);
   });
-  await page.locator('#btn-photo-url').click();
-  await page.locator('#inc-photo-url').fill('https://ff-musterdorf.example.org/einsatz.html');
-  await page.locator('#btn-photo-url-go').click();
+  const inp = page.locator('#inc-link-url'), btn = page.locator('#btn-link-add');
+  await expect(btn).toBeHidden();
+  await inp.fill('https://img.example.org/foto2.jpg');
+  await expect(btn).toHaveText('📷 Foto sichern');
+  await inp.fill('https://www.polizei.gv.at/stmk/presse/aussendungen/presse0002.html?prid=1');
+  await expect(btn).toHaveText('🚓 Presseaussendung');
+  await inp.fill('https://ff-musterdorf.example.org/einsatz');
+  await expect(btn).toHaveText('📰 Bericht hinzufügen');
+  if (info.project.name === 'desktop') await page.locator('#dialog-incident .inc-sec[data-sec="links"]').screenshot({ path: test.info().outputPath('eingabe.png') });
+  // Bildlink → Foto
+  await inp.fill('https://img.example.org/foto2.jpg');
+  await btn.click();
   await expect(page.locator('#inc-photos .ph-tile:not(.is-pending)')).toHaveCount(1);
-  // direkter Bildlink ins Berichtsfeld → wird Foto, kein Bericht
-  await page.locator('#inc-link-url').fill('https://img.example.org/foto2.jpg');
-  await page.locator('#inc-link-url').press('Enter');
-  await expect(page.locator('#inc-photos .ph-tile:not(.is-pending)')).toHaveCount(2);
-  const r = await page.evaluate(() => ({ src: incPhotos.map((x) => x.src), links: incLinks.length }));
-  expect(r).toEqual({ src: ['https://ff-musterdorf.example.org/einsatz.html', 'https://img.example.org/foto2.jpg'], links: 0 });
-  expect(w.store.size).toBe(4);
+  expect(await page.evaluate(() => ({ src: incPhotos[0].src, links: incLinks.length }))).toEqual({ src: 'https://img.example.org/foto2.jpg', links: 0 });
+  expect(w.store.size).toBe(2);
+  await expect(inp).toHaveValue('');
+  // Seite → Bericht (Editor öffnet sich)
+  await inp.fill('https://ff-musterdorf.example.org/einsatz');
+  await inp.press('Enter');
+  await expect(page.locator('.media-ov')).toBeVisible();
+  if (info.project.name === 'desktop') { await page.waitForTimeout(600); await page.screenshot({ path: test.info().outputPath('editor.png') }); }
+  await page.locator('.media-ov #md-save').click();
+  expect(await page.evaluate(() => incLinks.map((l) => l.url))).toEqual(['https://ff-musterdorf.example.org/einsatz']);
+  // Artikel ohne Link
+  await page.locator('#btn-press-add').click();
+  await expect(page.locator('.press-ov h3')).toHaveText('Artikel');
+  await page.locator('.press-ov #pr-source').fill('Bezirksblatt (Print)');
+  await page.locator('.press-ov #pr-title').fill('Großeinsatz im Ort');
+  await page.locator('.press-ov #pr-save').click();
+  expect(await page.evaluate(() => incPress.map((p) => [p.kind, p.source, p.title]))).toEqual([['article', 'Bezirksblatt (Print)', 'Großeinsatz im Ort']]);
+  await expect(page.locator('#inc-media .press-card.is-press')).toContainText('Artikel · Bezirksblatt (Print)');
   noErrors(errors);
 });
 

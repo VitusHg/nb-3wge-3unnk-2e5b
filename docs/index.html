@@ -520,22 +520,16 @@
           <div class="inc-links" id="inc-links" hidden></div>
           <div class="press-list" id="inc-press" hidden></div>
           <div class="link-add">
-            <input type="url" id="inc-link-url" placeholder="Link einfügen (Zeitung, Polizei, Feuerwehr …)" autocomplete="off" inputmode="url" enterkeyhint="done" />
-            <div class="link-add-row" id="link-add-row" hidden>
-              <span class="link-fav" id="link-add-fav"></span>
-              <input type="text" id="inc-link-name" placeholder="Name des Portals" autocomplete="off" />
-              <button type="button" class="btn-secondary" id="btn-link-add">Hinzufügen</button>
+            <div class="link-add-in">
+              <input type="url" id="inc-link-url" placeholder="Link einfügen – Bericht, Presseaussendung oder Foto" autocomplete="off" inputmode="url" enterkeyhint="done" />
+              <button type="button" class="btn-secondary" id="btn-link-add" hidden>Hinzufügen</button>
             </div>
+            <input type="hidden" id="inc-link-name" />
           </div>
-          <button type="button" class="press-add" id="btn-press-add">🚓 Presseaussendung ohne Link eintragen</button>
           <div class="inc-photos" id="inc-photos" hidden></div>
           <div class="ph-add-row">
-            <button type="button" class="press-add" id="btn-photo-add">📷 Fotos hinzufügen</button>
-            <button type="button" class="press-add" id="btn-photo-url">🔗 Foto per Link</button>
-          </div>
-          <div class="ph-url-row" id="ph-url-row" hidden>
-            <input type="url" id="inc-photo-url" placeholder="Link zum Bild oder zur Seite mit dem Foto" autocomplete="off" inputmode="url" enterkeyhint="go" />
-            <button type="button" class="btn-secondary" id="btn-photo-url-go">Sichern</button>
+            <button type="button" class="press-add" id="btn-photo-add">📷 Foto hochladen</button>
+            <button type="button" class="press-add" id="btn-press-add">📝 Artikel anlegen</button>
           </div>
           <input type="file" id="inc-photo-file" accept="image/*" multiple hidden />
           </div>
