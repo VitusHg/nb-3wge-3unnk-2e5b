@@ -1829,10 +1829,13 @@ function renderServiceDetailContent() {
   const svcHistCount = (() => { const h = readDpHistory(); return svcHistKeys.reduce((n, k) => n + ((h[k] || {}).entries || []).length, 0); })();
   const row = (label, value, cls = '') => `<div class="dv-row ${cls}"><span class="dv-label">${label}</span><span class="dv-value">${value}</span></div>`;
   const crew = (svc.colleagues || []).filter(Boolean);
+  // eine Knopfleiste: Dienstplan (Portal), Tagesdienstplan (gespeichert → Popup), übernehmen, Verlauf
+  const tdpChip = svcTdpChipHtml(svc);
   const links = [
-    dpUrl ? `<a ${dpLinkAttrs(dpUrl)} class="dv-row dv-link">${ICON_CAL}<span class="dv-link-text">Dienstplan</span><span class="dv-link-ext" aria-hidden="true">↗</span></a>` : '',
-    dpUrl ? `<a ${portalOpenAttrs(dpUrl + '#etb')} class="dv-row dv-link" data-portal-open="1">${ICON_CLIPDOWN}<span class="dv-link-text">Tagesdienstplan übernehmen</span><span class="dv-link-ext" aria-hidden="true">↗</span></a>` : '',
-    svcHistKey ? `<button type="button" class="dv-row dv-link" data-hist="${escHtml(svcHistKey)}" data-hist-svc="${escHtml(svc.id)}">${HIST_ICON}<span class="dv-link-text">Dienstplan-Verlauf</span><span class="dv-value">${svcHistCount}</span><span class="hm-chev" aria-hidden="true">›</span></button>` : '',
+    dpUrl ? `<a ${dpLinkAttrs(dpUrl)} class="dv-chip" title="Dienstplan im Portal öffnen">${ICON_CAL}<span>Dienstplan</span><i aria-hidden="true">↗</i></a>` : '',
+    tdpChip,
+    dpUrl ? `<a ${portalOpenAttrs(dpUrl + '#etb')} class="dv-chip" data-portal-open="1" title="Tagesdienstplan aus dem Portal übernehmen">${ICON_CLIPDOWN}<span><b class="dvc-l">${tdpChip ? 'Neu übernehmen' : 'Übernehmen'}</b><b class="dvc-s">Übernehmen</b></span><i aria-hidden="true">↗</i></a>` : '',
+    svcHistKey ? `<button type="button" class="dv-chip" data-hist="${escHtml(svcHistKey)}" data-hist-svc="${escHtml(svc.id)}" title="Dienstplan-Verlauf">${HIST_ICON}<span>Verlauf</span>${svcHistCount ? `<em>${svcHistCount}</em>` : ''}</button>` : '',
   ].filter(Boolean).join('');
   contentEl.innerHTML = `
     ${backBtn}
@@ -1849,8 +1852,7 @@ function renderServiceDetailContent() {
       ${row('Besatzung', crew.length ? crew.map((c) => `<button type="button" class="crew-link" data-colleague="${escHtml(c)}">${escHtml(c)}</button>`).join('<br>') : '<span class="dv-muted">—</span>', 'is-multi')}
       ${svc.note ? row('Notiz', linkifyHtml(svc.note).replace(/\n/g, '<br>'), 'is-multi') : ''}
     </div>
-    ${links ? `<div class="dv-group">${links}</div>` : ''}
-    ${svcTdpHtml(svc)}
+    ${links ? `<div class="dv-chips">${links}</div>` : ''}
     <div class="incidents-header">
       <span class="incidents-title">Einsätze (${(svc.incidents || []).length})</span>
       ${addIncBtn}
@@ -6573,7 +6575,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 224;
+const APP_VERSION = 225;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',
@@ -12722,8 +12724,8 @@ function openPortalPlanView(key) {
 }
 document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('[data-ppv]'); if (b) { e.preventDefault(); openPortalPlanView(b.dataset.ppv); } });
 /** Gespeicherter Tagesdienstplan in den Dienst-Details (zugeklappt). */
-function svcTdpHtml(svc) {
-  // neuester eingefügter Stand des Tages (falls vorhanden), sonst der beim Dienst gespeicherte
+/** Gespeicherter Tagesdienstplan eines Dienstes: neuester eingefügter Stand des Tages, sonst der beim Dienst gespeicherte. */
+function svcTdpData(svc) {
   const pp = (() => {
     const pl = state.portalPlans || {};
     const day = (svc.startAt || '').slice(0, 10);
@@ -12731,31 +12733,63 @@ function svcTdpHtml(svc) {
     return cands.sort((a, b) => b.at - a.at)[0] || null;
   })();
   const d = pp && (!svc.tdp || pp.at >= svc.tdp.at) && (svc.tdp || pp.rows.some((r) => r.self)) ? pp : svc.tdp;
-  if (!d || !Array.isArray(d.rows) || !d.rows.length) return '';
+  if (!d || !Array.isArray(d.rows) || !d.rows.length) return null;
   const log = pp && Array.isArray(pp.log) ? pp.log : [];
-  const logHtml = tdpLogHtml(log);
-  const at = new Date(d.at);
-  const nCh = log.reduce((n, e) => n + e.changes.length, 0);
-  return `<details class="dv-group pi-saved"><summary>${ICON_CAL}<span>Tagesdienstplan ${escHtml(d.station || '')}${nCh ? ` <em class="pi-badge">${nCh} Änderung${nCh === 1 ? '' : 'en'}</em>` : ''}</span><small>Stand ${escHtml(at.toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit' }))} ${escHtml(formatTimeHM(at))}</small></summary>
-    <ul class="pi-list">${d.rows.map((r) => tdpRowHtml(r, { link: true })).join('')}</ul>
-    ${logHtml}
-    <div class="pi-del-row">
-      ${log.length ? `<button type="button" class="btn-ghost pi-del" data-pd-svc-log="${escHtml(portalPlanKey(pp.station, pp.date))}">Änderungsverlauf löschen</button>` : ''}
-      <button type="button" class="btn-ghost pi-del" data-tdp-del="${escHtml(svc.id)}" data-pd-key="${pp ? escHtml(portalPlanKey(pp.station, pp.date)) : ''}">Tagesdienstplan löschen</button>
-    </div></details>`;
+  return { d, pp, log, nCh: log.reduce((n, e) => n + e.changes.length, 0) };
+}
+const tdpStandText = (at) => { const x = new Date(at); return `${x.toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit' })} ${formatTimeHM(x)}`; };
+/** Knopf in der Dienstansicht → Popup mit Tagesdienstplan und Änderungsverlauf. */
+function svcTdpChipHtml(svc) {
+  const t = svcTdpData(svc);
+  if (!t) return '';
+  const warn = t.d.rows.some((r) => r.self && tdpNoDriver(r));
+  return `<button type="button" class="dv-chip is-tdp${warn ? ' is-warn' : ''}" data-svc-tdp="${escHtml(svc.id)}" title="Tagesdienstplan · Stand ${escHtml(tdpStandText(t.d.at))}">📋<span><b class="dvc-l">Tagesdienstplan</b><b class="dvc-s">Tagesplan</b></span>${warn ? '<em class="is-crit">⚠</em>' : t.nCh ? `<em>${t.nCh}</em>` : ''}</button>`;
+}
+function openSvcTdp(svcId) {
+  const svc = state.services.find((x) => x.id === svcId);
+  const t = svc && svcTdpData(svc);
+  if (!t) { toast('Kein Tagesdienstplan gespeichert.', 'info'); return; }
+  const { d, pp, log } = t;
+  document.querySelectorAll('.svt-ov').forEach((x) => x.remove());
+  const day = parseLocalDt((d.date || (svc.startAt || '').slice(0, 10)) + 'T12:00');
+  const dpUrl = dienstplanUrl(svc);
+  const mine = d.rows.filter((r) => r.self && tdpNoDriver(r));
+  const ov = document.createElement('div');
+  ov.className = 'dialog-overlay lp-ov pi-ov svt-ov';
+  ov.innerHTML = `<div class="dialog-box lp-box pi-box svt-box" style="--mc:#ff3b30">
+    <div class="lp-head"><span class="lp-ic">📋</span><div class="lp-head-t"><h3>Tagesdienstplan ${escHtml(d.station || '')}</h3><span>${escHtml(day ? day.toLocaleDateString('de-AT', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' }) : '')} · Stand ${escHtml(tdpStandText(d.at))}</span></div><button class="dialog-close lp-x" aria-label="Schließen">✕</button></div>
+    <div class="dialog-body lp-body">
+      ${mine.length ? `<p class="pi-msg is-warn">⚠ Auf deinem Fahrzeug ${escHtml(mine.map(tdpLabel).join(', '))} ist noch kein:e Fahrer:in eingeteilt.</p>` : ''}
+      <div class="svt-cols">
+        <div class="svt-plan"><ul class="pi-list">${d.rows.map((r) => tdpRowHtml(r, { link: true })).join('')}</ul></div>
+        ${log.length ? `<div class="svt-log">${tdpLogHtml(log)}</div>` : ''}
+      </div>
+    </div>
+    <div class="dialog-footer svt-foot">
+      <button type="button" class="btn-ghost pi-del" data-tdp-del="${escHtml(svc.id)}" data-pd-key="${pp ? escHtml(portalPlanKey(pp.station, pp.date)) : ''}">Löschen</button>
+      ${log.length ? `<button type="button" class="btn-ghost pi-del" data-pd-svc-log="${escHtml(portalPlanKey(pp.station, pp.date))}">Verlauf löschen</button>` : ''}
+      <span class="svt-sp"></span>
+      ${dpUrl ? `<a ${portalOpenAttrs(dpUrl + '#etb')} class="btn-primary" data-portal-open="1">Neu übernehmen</a>` : ''}
+    </div></div>`;
+  const close = () => { ov.classList.add('closing'); setTimeout(() => ov.remove(), 200); };
+  ov.querySelector('.lp-x').onclick = close;
+  ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
+  document.body.appendChild(ov);
 }
 document.addEventListener('click', (e) => {
   const ffb = e.target.closest && e.target.closest('.iv-jump[data-ff-inc]');
   if (ffb) { openFernfahrt(ffb.dataset.ffSvc, ffb.dataset.ffInc); return; }
   if (e.target.closest && e.target.closest('#btn-portal-paste, .hm-portal-paste')) { openPortalHub(); return; }
   const lg = e.target.closest && e.target.closest('[data-pd-svc-log]');
-  if (lg) { deletePortalData(lg.dataset.pdSvcLog, { logOnly: true }); toast('Änderungsverlauf gelöscht.', 'success', 1500); renderServiceDetail(); return; }
+  const st = e.target.closest && e.target.closest('[data-svc-tdp]');
+  if (st) { openSvcTdp(st.dataset.svcTdp); return; }
+  if (lg) { if (!confirm('Änderungsverlauf dieses Tages löschen?')) return; deletePortalData(lg.dataset.pdSvcLog, { logOnly: true }); document.querySelectorAll('.svt-ov').forEach((x) => x.remove()); toast('Änderungsverlauf gelöscht.', 'success', 1500); renderServiceDetail(); return; }
   const del = e.target.closest && e.target.closest('[data-tdp-del]');
   if (del) {
     const sv = state.services.find((x) => x.id === del.dataset.tdpDel);
     if (!sv || !confirm('Gespeicherten Tagesdienstplan dieses Tages samt Änderungen löschen?')) return;
     if (del.dataset.pdKey) deletePortalData(del.dataset.pdKey);
-    delete sv.tdp; saveState(); renderServiceDetail();
+    delete sv.tdp; saveState(); document.querySelectorAll('.svt-ov').forEach((x) => x.remove()); renderServiceDetail();
   }
 });
 

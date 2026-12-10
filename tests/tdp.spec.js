@@ -52,3 +52,36 @@ test('Tagesdienstplan: Fahrer:in vor Sanitäter:in, Fahrzeug ohne Fahrer:in wird
   await ov.locator('.pi-box').screenshot({ path: test.info().outputPath(`tdp-${info.project.name}.png`) });
   noErrors(errors);
 });
+
+test('Dienstansicht: eine Knopfleiste, Tagesdienstplan öffnet als Popup', async ({ page }, info) => {
+  const data = require('./helpers').sampleState();
+  data.dienststellen = [{ name: 'Musterstadt', deptId: '4711' }];
+  const errors = await openApp(page, data);
+  await page.evaluate(() => {
+    const row = (o) => ({ g: 'RD', u: 'RTW', nr: '', s: '07:00', e: '19:00', crew: [], open: [], self: '', loc: [], note: '', ...o });
+    const mk = (rows, at) => ({ etb: 'tdp', station: 'Musterstadt', date: '2026-12-01', title: 'x', at, rows });
+    recordPortalPlan(cleanTdpDay(mk([row({ nr: '1', crew: ['Beispiel Anna', 'Muster Max'], self: 'Muster Max' })], Date.now() - 7200e3)));
+    recordPortalPlan(cleanTdpDay(mk([row({ nr: '1', crew: ['Muster Max'], open: ['EinsatzfahrerIn RTW'], self: 'Muster Max' }), row({ u: 'KTW', nr: '2', crew: ['Probe Paul'] })], Date.now())));
+    switchTab('dienste'); openServiceDetail('s1');
+  });
+  const chips = page.locator('.dv-chips .dv-chip');
+  await expect(chips).toHaveCount(3); // Dienstplan · Tagesdienstplan · Neu übernehmen (Verlauf nur mit Dienstplan-Abo)
+  await expect(page.locator('.dv-chips .dv-chip.is-tdp')).toHaveClass(/is-warn/);
+  await expect(page.locator('.pi-saved')).toHaveCount(0);
+  // alle Knöpfe in einer Zeile
+  const tops = await chips.evaluateAll((els) => [...new Set(els.map((e) => Math.round(e.getBoundingClientRect().top)))].length);
+  expect(tops).toBe(1);
+  await page.locator('.dv-chips').screenshot({ path: test.info().outputPath(`chips-${info.project.name}.png`) });
+  await page.locator('.dv-chips .dv-chip.is-tdp').click();
+  const ov = page.locator('.svt-ov');
+  await expect(ov.locator('.pi-msg.is-warn')).toContainText('kein:e Fahrer:in');
+  await expect(ov.locator('.pi-row')).toHaveCount(2);
+  await expect(ov.locator('.pd-stand')).toHaveCount(1);
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: test.info().outputPath(`svt-${info.project.name}.png`) });
+  page.once('dialog', (d) => d.accept());
+  await ov.locator('[data-pd-svc-log]').click();
+  await expect(page.locator('.svt-ov')).toHaveCount(0);
+  await expect(page.locator('.dv-chips .dv-chip.is-tdp em')).toHaveText('⚠');
+  noErrors(errors);
+});

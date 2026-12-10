@@ -5290,3 +5290,36 @@ a.press-view.media-link .press-st { flex: 1; min-width: 0; }
 .pc-note { font-style: italic; }
 .pd-item.is-nr .pd-parts .pc { background: var(--fill); }
 @media (max-width: 420px) { .pi-diff.pd-list li.pd-item { grid-template-columns: 1fr; } .pd-veh { flex-direction: row; gap: 6px; align-items: baseline; } }
+
+/* Dienstansicht: Knopfleiste statt Zeilen */
+.dv-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 14px; }
+.dv-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 6px 11px; border: 0; border-radius: 999px; background: var(--panel); color: var(--text); font: inherit; font-size: 14px; font-weight: 500; text-decoration: none; cursor: pointer; white-space: nowrap; }
+.dv-chip:hover { background: var(--fill2, var(--fill)); }
+.dv-chip svg { width: 17px; height: 17px; color: var(--accent); flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.8; }
+.dv-chip i { font-style: normal; color: var(--text3); font-size: 12px; }
+.dv-chip em { font-style: normal; font-size: 12px; font-weight: 700; min-width: 18px; text-align: center; padding: 0 5px; border-radius: 9px; background: var(--fill); color: var(--text2); }
+.dv-chip em.is-crit { background: rgba(255,69,58,.18); color: #ff453a; }
+.dv-chip.is-warn { box-shadow: inset 0 0 0 1.5px rgba(255,69,58,.55); }
+@media (max-width: 420px) { .dv-chip { font-size: 13px; padding: 6px 9px; gap: 5px; } }
+/* Tagesdienstplan-Popup: am Desktop breit, Plan und Verlauf nebeneinander */
+.svt-foot { display: flex; align-items: center; gap: 8px; }
+.svt-sp { flex: 1; }
+.pi-msg.is-warn { color: #ff453a; background: rgba(255,69,58,.12); border-radius: 10px; padding: 8px 10px; font-weight: 600; }
+@media (min-width: 1000px) and (min-height: 600px) {
+  .svt-ov .svt-box { width: min(1180px, 94vw); max-width: none; max-height: 90vh; }
+  .svt-cols { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+  .svt-cols > .svt-plan:only-child { grid-column: 1 / -1; }
+  .svt-log .cp-sub:first-child { margin-top: 6px; }
+}
+@media (min-width: 700px) and (max-width: 999px) { .svt-ov .svt-box { width: min(760px, 94vw); max-width: none; } }
+.dv-chip b { font-weight: inherit; }
+.dv-chip .dvc-s { display: none; }
+@media (max-width: 520px) {
+  .dv-chips { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; }
+  .dv-chip { position: relative; flex-direction: column; justify-content: center; gap: 3px; min-height: 58px; padding: 8px 4px 7px; border-radius: 14px; font-size: 12px; white-space: normal; text-align: center; line-height: 1.15; }
+  .dv-chip .dvc-l { display: none; } .dv-chip .dvc-s { display: inline; }
+  .dv-chip svg { width: 20px; height: 20px; }
+  .dv-chip i { position: absolute; top: 5px; right: 8px; font-size: 11px; }
+  .dv-chip em { position: absolute; top: 5px; right: 6px; font-size: 11px; min-width: 16px; padding: 0 4px; }
+}
+.svt-foot a.btn-primary { text-decoration: none; display: inline-flex; align-items: center; }
