@@ -6575,7 +6575,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 225;
+const APP_VERSION = 226;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',
@@ -8792,8 +8792,8 @@ function exportIcsServices(services, nameSuffix) {
       // Blaulicht vorne: 🔵 = mit Sonderrechten, ⚪ = ohne
       descLines.push((inc.lights ? '🔵 ' : '⚪ ') + (inc.alarmCode || '—'));
       // Kennzahlen
-      if (inc.einsatzart) descLines.push('Einsatzart: ' + kennzahlLabel(EINSATZART_MAP, inc.einsatzart));
-      if (inc.statKz) descLines.push('Statistik-KZ: ' + kennzahlLabel(STATKZ_MAP, inc.statKz));
+      if (inc.einsatzart) descLines.push(kennzahlLabel(EINSATZART_MAP, inc.einsatzart));
+      if (inc.statKz) descLines.push(kennzahlLabel(STATKZ_MAP, inc.statKz));
       // NACA
       if (inc.naca !== null && inc.naca !== undefined && inc.naca !== '') descLines.push('NACA: ' + inc.naca);
       // PZC
@@ -8804,7 +8804,7 @@ function exportIcsServices(services, nameSuffix) {
       // Notiz/Kommentar
       if (inc.note) descLines.push(inc.note);
       // Sonstige Einsatzmittel
-      if ((inc.extraVehicles || []).length) descLines.push('Weitere Einsatzmittel: ' + inc.extraVehicles.join(', '));
+      if ((inc.extraVehicles || []).length) descLines.push('Weitere EM: ' + inc.extraVehicles.join(', '));
     }
 
     lines.push('BEGIN:VEVENT');
@@ -15316,13 +15316,20 @@ function calLink(cfg = calCfg(), webcal = false) {
 const CAL_INC_FIELDS = [
   ['zeit', 'Uhrzeit', 'erste–letzte erfasste Zeit, hinter dem Stichwort'], ['ea', 'Einsatzart', ''], ['kz', 'Statistik-KZ', ''], ['veh', 'Weitere Einsatzmittel', ''],
   ['route', 'Start → Ziel', 'kann Adressen enthalten'], ['pzc', 'PZC', 'Diagnose, Alter, Priorität – Patientendaten'], ['naca', 'NACA', 'Patientendaten'], ['note', 'Notiz', 'kann Patientendaten enthalten'],
+  ['press', 'Polizeibericht', 'ganzer Text der gespeicherten Presseaussendung'], ['media', 'Medienberichte', 'nur die Links'],
 ];
-const CAL_INC_DEFAULT = ['ea', 'kz', 'veh', 'note'];
+const CAL_INC_DEFAULT = ['ea', 'kz', 'veh', 'note', 'press', 'media'];
+const CAL_INC_NEW = ['press', 'media']; // später dazugekommen: bei bestehender Auswahl einmalig mit an
 /** Beschreibung zusätzlich als HTML (Outlook stellt Zeilenumbrüche damit zuverlässig dar). */
 const calHtml = (t) => '<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 3.2//EN"><html><body><p style="font-family:Segoe UI,Arial,sans-serif;font-size:11pt">'
   + String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1">$1</a>').replace(/\n\n/g, '</p><p style="font-family:Segoe UI,Arial,sans-serif;font-size:11pt">').replace(/\n/g, '<br>') + '</p></body></html>';
-function calIncFields() { const c = calCfg(); return c && Array.isArray(c.inc) ? c.inc.filter((k) => CAL_INC_FIELDS.some(([x]) => x === k)) : CAL_INC_DEFAULT; }
-function setCalIncFields(list) { const c = calCfg(); if (!c) return; lsSet(CAL_FEED_KEY, JSON.stringify({ ...c, inc: list })); syncNoteChange(); }
+function calIncFields() {
+  const c = calCfg();
+  if (!c || !Array.isArray(c.inc)) return CAL_INC_DEFAULT;
+  const l = c.inc.filter((k) => CAL_INC_FIELDS.some(([x]) => x === k));
+  return c.incV < 2 || !c.incV ? [...new Set([...l, ...CAL_INC_NEW])] : l;
+}
+function setCalIncFields(list) { const c = calCfg(); if (!c) return; lsSet(CAL_FEED_KEY, JSON.stringify({ ...c, inc: list, incV: 2 })); syncNoteChange(); }
 const CAL_VER_KEY = 'etb_cal_ver'; // je Termin: Inhalts-Prüfsumme + Zeitpunkt der letzten Änderung (nur lokal)
 const calHash = (t) => { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h * 33) ^ t.charCodeAt(i)) >>> 0; return h.toString(36); };
 /** Kalendertext für das Abo. Jeder Termin trägt LAST-MODIFIED und eine steigende SEQUENCE,
@@ -15343,13 +15350,22 @@ function buildFeedIcs() {
   const incText = (i) => {
     const t = i.times || {}, st = INC_TIME_STEPS.filter(([k]) => t[k]).map(([k]) => t[k]), p = i.pzc || {};
     const lines = [`${i.lights ? '🔵' : '⚪'} ${one(i.alarmCode) || 'Einsatz'}${fields.has('zeit') && st.length ? ` · ${st[0]}${st.length > 1 ? '–' + st[st.length - 1] : ''}` : ''}`];
-    if (fields.has('ea') && i.einsatzart) lines.push('Einsatzart: ' + one(kennzahlLabel(EINSATZART_MAP, i.einsatzart)));
-    if (fields.has('kz') && i.statKz) lines.push('Statistik-KZ: ' + one(kennzahlLabel(STATKZ_MAP, i.statKz)));
-    if (fields.has('veh') && (i.extraVehicles || []).length) lines.push('Weitere Einsatzmittel: ' + i.extraVehicles.map(one).join(', '));
-    if (fields.has('route') && (i.from || i.to)) lines.push(`Start → Ziel: ${one(i.from) || '—'} → ${one(i.to) || '—'}`);
+    if (fields.has('ea') && i.einsatzart) lines.push(one(kennzahlLabel(EINSATZART_MAP, i.einsatzart)));
+    if (fields.has('kz') && i.statKz) lines.push(one(kennzahlLabel(STATKZ_MAP, i.statKz)));
+    if (fields.has('veh') && (i.extraVehicles || []).length) lines.push('Weitere EM: ' + i.extraVehicles.map(one).join(', '));
+    if (fields.has('route') && (i.from || i.to)) lines.push(`${one(i.from) || '—'} → ${one(i.to) || '—'}`);
     if (fields.has('pzc') && (p.diag || p.age || p.prio)) lines.push('PZC: ' + one(pzcFullLabel(p.diag, p.age, p.prio)));
     if (fields.has('naca') && i.naca !== null && i.naca !== undefined && i.naca !== '') lines.push('NACA: ' + i.naca);
     if (fields.has('note') && one(i.note)) lines.push('Notiz: ' + one(i.note));
+    // Polizeibericht: ganzer Text in einem Absatz; selbst eingetragene Artikel nur mit Titel
+    if (fields.has('press')) (i.press || []).forEach((x) => {
+      if (x.kind === 'article') { if (fields.has('media')) lines.push(`Artikel${x.source ? ' (' + one(x.source) + ')' : ''}: ${one(x.title) || one(x.text).slice(0, 120)}`); return; }
+      const head = [one(x.title), one(x.date)].filter(Boolean).join(', ');
+      const body = String(x.text || '').replace(/\s+/g, ' ').trim();
+      lines.push(`Polizeibericht${head ? ' (' + head + ')' : ''}: ${body || '—'}${x.url ? ' ' + x.url : ''}`);
+    });
+    // Medienberichte: nur die Links, je Zeile einer
+    if (fields.has('media')) (i.links || []).forEach((l) => { if (l.url) lines.push(l.url); });
     return lines.join('\n');
   };
   for (const x of list) {
