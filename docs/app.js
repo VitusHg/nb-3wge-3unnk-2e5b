@@ -5967,7 +5967,7 @@ function homeTodayHtml(ctx) {
   const fresh = changes.length && Date.now() - plan.at < 24 * 3600e3;
   return `<section class="hm-section"><div class="hm-section-hd"><span>Heute im Dienst · ${escHtml(plan.station || '')}</span><span class="hm-sub${stale ? ' is-warn' : ''}">Stand ${escHtml(hmAgo(age))}</span></div>
     <div class="hm-card hm-today">
-      ${mine.length ? mine.map((r) => { const c = r.crew.filter((n) => !sameName(n, r.self)); return `<div class="hm-today-me"><b>${escHtml(tdpLabel(r))}</b> <span>${escHtml(r.s)}–${escHtml(r.e)}</span>${c.length ? `<div class="hm-today-crew">mit ${c.map((n) => `<span class="crew-link" role="button" data-colleague="${escHtml(n)}">${escHtml(n)}</span>`).join(', ')}</div>` : ''}${r.note ? `<small>${escHtml(r.note)}</small>` : ''}</div>`; }).join('') : '<p class="hm-muted">Du bist in diesem Tagesdienstplan nicht eingeteilt.</p>'}
+      ${mine.length ? mine.map((r) => { const c = r.crew.filter((n) => !sameName(n, r.self)); return `<div class="hm-today-me"><b>${escHtml(tdpLabel(r))}</b> <span>${escHtml(r.s)}–${escHtml(r.e)}</span>${tdpWarnHtml(r)}${c.length ? `<div class="hm-today-crew">mit ${c.map((n) => `<span class="crew-link" role="button" data-colleague="${escHtml(n)}">${escHtml(n)}</span>`).join(', ')}</div>` : ''}${r.note ? `<small>${escHtml(r.note)}</small>` : ''}</div>`; }).join('') : '<p class="hm-muted">Du bist in diesem Tagesdienstplan nicht eingeteilt.</p>'}
       ${byType.length ? `<p class="hm-today-others">außerdem im Dienst: ${byType.map(([t, n]) => `${n} ${escHtml(t)}`).join(' · ')}</p>` : ''}
       ${fresh ? `<div class="hm-today-chg${changes.some((c) => c.self) ? ' is-self' : ''}">${changes.length} Änderung${changes.length === 1 ? '' : 'en'} beim letzten Einfügen${changes.filter((c) => c.self).slice(0, 2).map((c) => `<small>${escHtml(c.t)}</small>`).join('')}</div>` : ''}
       ${stale ? '<p class="hm-today-stale">Der Stand ist älter als 6 Stunden – kurz neu übernehmen?</p>' : ''}
@@ -6573,7 +6573,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 223;
+const APP_VERSION = 224;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',
@@ -12010,16 +12010,16 @@ function etbPortalGrab(appUrl) {
         var time = clean((tr.querySelector('td._time') || {}).textContent).match(/(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})/);
         var tds = tr.querySelectorAll('td'), crewTd = null;
         for (var i = 0; i < tds.length; i++) if (!tds[i].className) { crewTd = tds[i]; break; }
-        var crew = [], open = [], self = false;
+        var crew = [], open = [], self = false, pos = '';
         if (crewTd) Array.prototype.forEach.call(crewTd.querySelectorAll('span'), function (sp) {
           var n = clean(sp.textContent); if (!n) return;
-          if (/(^|\s)_self(\s|$)/.test(sp.className)) { crew.push(n); self = n; }
-          else if (/(^|\s)_photo(\s|$)/.test(sp.className)) crew.push(n);
-          else open.push(n);
+          if (/(^|\s)_self(\s|$)/.test(sp.className)) { crew.push(n); self = n; pos += 'c'; }
+          else if (/(^|\s)_photo(\s|$)/.test(sp.className)) { crew.push(n); pos += 'c'; }
+          else { open.push(n); pos += 'o'; }
         });
         var locTd = tr.querySelector('td._location');
         var loc = locTd ? locTd.innerHTML.split(/<br\s*\/?>/i).map(function (x) { var d = document.createElement('div'); d.innerHTML = x; return clean(d.textContent); }).filter(Boolean) : [];
-        out.rows.push({ g: group, u: unit, nr: nr, s: time ? time[1] : '', e: time ? time[2] : '', crew: crew, open: open, self: self || undefined, loc: loc, note: '' });
+        out.rows.push({ g: group, u: unit, nr: nr, s: time ? time[1] : '', e: time ? time[2] : '', crew: crew, open: open, pos: pos, self: self || undefined, loc: loc, note: '' });
       } else {
         var note = tr.querySelector('td._note');
         if (note && out.rows.length && clean(note.textContent)) out.rows[out.rows.length - 1].note = clean(note.textContent);
@@ -12131,7 +12131,7 @@ function cleanTdpDay(d) {
   const hm = (x) => (/^\d{1,2}:\d{2}$/.test(x || '') ? x.padStart(5, '0') : '');
   return { station: t(d.station), date: d.date, title: t(d.title), at: Number(d.at) || Date.now(),
     rows: d.rows.slice(0, 120).map((r) => ({ g: t(r.g), u: t(r.u), nr: t(r.nr), s: hm(r.s), e: hm(r.e), crew: (r.crew || []).map(pn).filter(Boolean).slice(0, 20),
-      open: (r.open || []).map(t).filter(Boolean).slice(0, 20), self: r.self ? pn(r.self) : '', loc: (r.loc || []).map(t).filter(Boolean).slice(0, 5), note: t(r.note) })) };
+      open: (r.open || []).map(t).filter(Boolean).slice(0, 20), ...(typeof r.pos === 'string' && /^[co]{1,40}$/.test(r.pos) ? { pos: r.pos } : {}), self: r.self ? pn(r.self) : '', loc: (r.loc || []).map(t).filter(Boolean).slice(0, 5), note: t(r.note) })) };
 }
 /** Text aus der Zwischenablage prüfen → ein Tag (ETB-TDP), mehrere Tage { multi, days, missing } (ETB-TDPS) oder null. */
 function parsePortalText(text) {
@@ -12166,6 +12166,118 @@ const PORTAL_VEHFMT_KEY = 'etb_portal_vehfmt', PORTAL_KEEP_KEY = 'etb_portal_kee
 function tdpVehicleName(r, fmt = lsGet(PORTAL_VEHFMT_KEY) || 'nr') {
   if (!r.nr) return r.u;
   return fmt === 'full' ? `${r.u} ${r.nr}`.trim() : r.nr;
+}
+// ── Besatzung in Reihenfolge der Plätze ──────────────────────────────────
+// Das Portal zeigt die Plätze einer Ressource der Reihe nach (beim RTW: Fahrer:in, Sanitäter:in,
+// dritter Platz nur wenn besetzt). Offene Plätze stehen dort als Qualifikation („EinsatzfahrerIn …“).
+// Ältere Übernahmen kennen nur „besetzt“ und „offen“ getrennt – dann: offene Fahrerplätze zuerst.
+const tdpIsDriver = (q) => /fahrer/i.test(q);
+function tdpRole(q) {
+  if (tdpIsDriver(q)) return 'Fahrer:in';
+  if (/notfallsanit/i.test(q)) return 'NFS';
+  if (/rettungssanit/i.test(q)) return 'RS';
+  if (/arzt|ärzt/i.test(q)) return 'Arzt/Ärztin';
+  return String(q).split(/\s+/)[0] || 'Platz';
+}
+function tdpSlots(r) {
+  const crew = r.crew || [], open = r.open || [];
+  if (r.pos && r.pos.length === crew.length + open.length) {
+    let ci = 0, oi = 0;
+    return [...r.pos].map((k) => (k === 'c' ? { n: crew[ci++] } : { q: open[oi++] }));
+  }
+  return [...open.filter(tdpIsDriver).map((q) => ({ q })), ...crew.map((n) => ({ n })), ...open.filter((q) => !tdpIsDriver(q)).map((q) => ({ q }))];
+}
+/** Fehlende Pflichtplätze einer (teilweise) besetzten Ressource, z. B. ['Fahrer:in']. */
+function tdpMissing(r) {
+  if (!(r.crew || []).length) return [];
+  return [...new Set((r.open || []).map(tdpRole))];
+}
+const tdpNoDriver = (r) => (r.crew || []).length > 0 && (r.open || []).some(tdpIsDriver);
+/** Besatzung als HTML: Plätze in Reihenfolge, offene Plätze gestrichelt, Fahrer fehlt rot. */
+function tdpCrewHtml(r, { link = false } = {}) {
+  const busy = (r.crew || []).length > 0;
+  return tdpSlots(r).map((x) => {
+    if (x.q) return `<i class="pi-slot${busy && tdpIsDriver(x.q) ? ' is-crit' : busy ? ' is-warn' : ''}" title="${escHtml(x.q)}">${escHtml(busy ? tdpRole(x.q) + ' fehlt' : x.q)}</i>`;
+    if (sameName(x.n, r.self)) return `<span class="is-me">${escHtml(x.n)}</span>`;
+    return link ? `<span class="crew-link" role="button" data-colleague="${escHtml(x.n)}">${escHtml(x.n)}</span>` : `<span>${escHtml(x.n)}</span>`;
+  }).join('<span class="pi-sep">, </span>');
+}
+function tdpWarnHtml(r) {
+  const m = tdpMissing(r);
+  if (!m.length) return '';
+  return `<em class="pi-warn${tdpNoDriver(r) ? ' is-crit' : ''}">⚠ ${escHtml(tdpNoDriver(r) ? 'ohne Fahrer:in' : m.join(', ') + ' fehlt')}</em>`;
+}
+function tdpRowHtml(r, { link = false } = {}) {
+  return `<li class="pi-row${r.self ? ' is-self' : ''}${(r.crew || []).length ? '' : ' is-empty'}">
+      <span class="pi-unit"><b>${escHtml(r.u)}</b>${r.nr ? (link ? ` <span class="crew-link" role="button" data-vehicle="${escHtml(r.nr)}">${escHtml(r.nr)}</span>` : ` <span>${escHtml(r.nr)}</span>`) : ''}</span>
+      <span class="pi-time">${escHtml(r.s)}–${escHtml(r.e)}</span>
+      <span class="pi-crew">${tdpCrewHtml(r, { link })}</span>
+      ${r.note || (r.loc || []).length ? `<small>${escHtml([(r.loc || []).join(' · '), r.note].filter(Boolean).join(' · '))}</small>` : ''}</li>`;
+}
+
+// ── Änderungsverlauf übersichtlich ─────────────────────────────────────────
+// Die gespeicherten Texte (auch alte) werden zerlegt: Fahrzeug, Zeit und die einzelnen Änderungen
+// als farbige Marken. Reine Nummernvergaben werden je Stand zu einer Zeile zusammengefasst.
+function tdpChangeParse(c) {
+  const t = String(c.t || '');
+  let m = t.match(/^(Neu|Entfallen): (.+?) (\d\d:\d\d–\d\d:\d\d)(?: \((.*)\))?$/);
+  if (m) return { kind: m[1] === 'Neu' ? 'add' : 'del', veh: m[2], time: m[3], parts: m[4] ? [{ k: 'crew', t: m[4] }] : [] };
+  m = t.match(/^(.+?) (\d\d:\d\d–\d\d:\d\d): (.+)$/);
+  if (m && !/^Du[: ]/.test(t)) {
+    const parts = m[3].split(' · ').map((p) => {
+      let x;
+      if ((x = p.match(/^Nummer (\S+)$/))) return { k: 'nr', t: x[1] };
+      if ((x = p.match(/^Nummer (\S+) → (\S+)$/))) return { k: 'nrchg', a: x[1], b: x[2] };
+      if ((x = p.match(/^Zeit (\S+) → (\S+)$/))) return { k: 'time', a: x[1], b: x[2] };
+      if (/^[+−] /.test(p)) return { k: 'crewchg', list: p.split(', ').map((y) => ({ plus: y[0] === '+', n: y.slice(2) })) };
+      if ((x = p.match(/^offen: (.+)$/))) return { k: 'open', t: x[1] };
+      if ((x = p.match(/^besetzt: (.+)$/))) return { k: 'filled', t: x[1] };
+      if ((x = p.match(/^Notiz „([\s\S]*)“$/))) return { k: 'note', t: x[1] };
+      if (p === 'Notiz entfernt') return { k: 'note', t: '', del: true };
+      if ((x = p.match(/^Ort (.+)$/))) return { k: 'loc', t: x[1] };
+      return { k: 'text', t: p };
+    });
+    return { kind: 'chg', veh: m[1], time: m[2], parts };
+  }
+  return { kind: 'me', text: t };
+}
+function tdpPartHtml(p) {
+  const e = escHtml;
+  switch (p.k) {
+    case 'nr': return `<span class="pc pc-nr">Nr. ${e(p.t)}</span>`;
+    case 'nrchg': return `<span class="pc pc-nr">Nr. <s>${e(p.a)}</s> → ${e(p.b)}</span>`;
+    case 'time': return `<span class="pc pc-time">🕐 <s>${e(p.a)}</s> → <b>${e(p.b)}</b></span>`;
+    case 'crewchg': return p.list.map((x) => `<span class="pc ${x.plus ? 'pc-plus' : 'pc-minus'}">${x.plus ? '+' : '−'} ${e(x.n)}</span>`).join('');
+    case 'crew': return `<span class="pc pc-crew">${e(p.t)}</span>`;
+    case 'open': return `<span class="pc pc-open">offen: ${e(p.t)}</span>`;
+    case 'filled': return `<span class="pc pc-plus">besetzt: ${e(p.t)}</span>`;
+    case 'note': return p.del ? '<span class="pc pc-note"><s>Notiz</s></span>' : `<span class="pc pc-note">📝 ${e(p.t)}</span>`;
+    case 'loc': return `<span class="pc pc-loc">📍 ${e(p.t)}</span>`;
+    default: return `<span class="pc">${e(p.t)}</span>`;
+  }
+}
+/** Änderungen eines Stands als Liste (eigene zuerst, Nummernvergaben gebündelt). */
+function tdpChangesHtml(changes) {
+  const items = changes.map((c) => ({ c, p: tdpChangeParse(c) }));
+  const nrOnly = items.filter((x) => x.p.kind === 'chg' && !x.c.self && x.p.parts.length === 1 && x.p.parts[0].k === 'nr');
+  const rest = items.filter((x) => !nrOnly.includes(x));
+  const li = ({ c, p }) => {
+    if (p.kind === 'me') return `<li class="pd-item is-me${c.self ? ' is-self' : ''}"><span class="pd-txt">${escHtml(p.text)}</span></li>`;
+    const tag = p.kind === 'add' ? '<span class="pd-tag is-add">neu</span>' : p.kind === 'del' ? '<span class="pd-tag is-del">entfällt</span>' : '';
+    return `<li class="pd-item is-${p.kind}${c.self ? ' is-self' : ''}"><span class="pd-veh">${tag}<b>${escHtml(p.veh)}</b><small>${escHtml(p.time)}</small></span><span class="pd-parts">${p.parts.map(tdpPartHtml).join('')}</span></li>`;
+  };
+  const nrLine = nrOnly.length ? `<li class="pd-item is-nr"><span class="pd-veh"><b>Nummern vergeben</b><small>${nrOnly.length} Fahrzeug${nrOnly.length === 1 ? '' : 'e'}</small></span><span class="pd-parts">${nrOnly.map(({ p }) => `<span class="pc pc-nr">${escHtml(p.veh)} <small>${escHtml(p.time)}</small></span>`).join('')}</span></li>` : '';
+  return `<ul class="pi-diff pd-list">${rest.map(li).join('')}${nrLine}</ul>`;
+}
+/** Ganzer Verlauf: je übernommenem Stand ein aufklappbarer Block (neuester offen). */
+function tdpLogHtml(log) {
+  if (!log || !log.length) return '';
+  const n = log.reduce((k, e) => k + e.changes.length, 0);
+  const when = (t) => { const d = new Date(t); return `${d.toLocaleDateString('de-AT', { weekday: 'short', day: '2-digit', month: '2-digit' })} · ${formatTimeHM(d)}`; };
+  return `<div class="cp-sub">Änderungsverlauf · ${n}</div><div class="pd-log">${log.slice().reverse().map((e, i) => {
+    const self = e.changes.some((c) => c.self);
+    return `<details class="pd-stand${self ? ' has-self' : ''}"${i === 0 ? ' open' : ''}><summary><span class="pd-when">${escHtml(when(e.at))}</span><span class="pd-n">${e.changes.length} Änderung${e.changes.length === 1 ? '' : 'en'}${self ? ' · betrifft dich' : ''}</span></summary>${tdpChangesHtml(e.changes)}</details>`;
+  }).join('')}</div>`;
 }
 // ── „Aus dem Portal“: Übersicht über die Importe ──────────────────────────
 // Das Userscript sammelt beim Aufruf von /?etb-export gleich alle kommenden Dienste ein
@@ -12326,6 +12438,9 @@ function tdpDiff(oldRows, newRows) {
     if (oPlus.length) parts.push('offen: ' + oPlus.join(', '));
     if (oMinus.length && !plus.length) parts.push('besetzt: ' + oMinus.join(', '));
     else if (oMinus.length) parts.push(`(${oMinus.length} offene ${oMinus.length === 1 ? 'Stelle' : 'Stellen'} besetzt)`);
+    // eigenes Fahrzeug: Fahrer:in fällt weg bzw. ist wieder da
+    if (b.self && tdpNoDriver(b) && !tdpNoDriver(a)) out.push({ self: true, s: b.s, e: b.e, t: `Du: ${L} ${b.s}–${b.e} hat keine:n Fahrer:in mehr` });
+    if (b.self && !tdpNoDriver(b) && tdpNoDriver(a)) out.push({ self: true, s: b.s, e: b.e, t: `Du: ${L} ${b.s}–${b.e} hat wieder eine:n Fahrer:in` });
     if (norm(a.note) !== norm(b.note)) parts.push(b.note ? `Notiz „${b.note}“` : 'Notiz entfernt');
     if (norm(a.loc.join(' · ')) !== norm(b.loc.join(' · '))) parts.push(`Ort ${b.loc.join(' · ') || '—'}`);
     if (parts.length) out.push({ self, s: b.s, e: b.e, t: `${L} ${b.s}–${b.e}: ${parts.join(' · ')}` });
@@ -12438,9 +12553,9 @@ function openPortalImport(input) {
   const sinceOf = (M) => (M.rec.prev ? `${new Date(M.rec.prev.at).toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit' })} ${formatTimeHM(new Date(M.rec.prev.at))}` : '');
   const changesHtml = (M) => !M.rec.prev ? (multi ? '<p class="pi-msg">✓ Erster Stand für diesen Tag gespeichert.</p>' : '<p class="pi-msg">✓ Erster Stand für diesen Tag gespeichert – auch ohne Tagebuch-Eintrag. Du findest ihn im Dienstplan beim Dienst; beim nächsten Einfügen siehst du hier, was sich geändert hat.</p>')
     : !M.rec.changes.length ? `<p class="pi-msg">✓ Keine Änderungen seit ${escHtml(sinceOf(M))}.</p>`
-    : `<div class="cp-sub">Änderungen seit ${escHtml(sinceOf(M))} · ${M.rec.changes.length}</div><ul class="pi-diff">${M.rec.changes.map((c) => `<li${c.self ? ' class="is-self"' : ''}>${escHtml(c.t)}</li>`).join('')}</ul>`;
+    : `<div class="cp-sub">Änderungen seit ${escHtml(sinceOf(M))} · ${M.rec.changes.length}</div>${tdpChangesHtml(M.rec.changes)}`;
   const mineCard = ({ r }) => { const c = r.crew.filter((n) => !sameName(n, r.self)); return `<div class="pi-mine">
-      <div class="pi-mine-veh">${escHtml(r.u)} <b>${escHtml(r.nr || '')}</b> <span class="pi-mine-time">${escHtml(r.s)}–${escHtml(r.e)}</span></div>
+      <div class="pi-mine-veh">${escHtml(r.u)} <b>${escHtml(r.nr || '')}</b> <span class="pi-mine-time">${escHtml(r.s)}–${escHtml(r.e)}</span>${tdpWarnHtml(r)}</div>
       ${c.length ? `<div>mit ${escHtml(c.join(', '))}</div>` : ''}
       ${r.note || r.loc.length ? `<small>${escHtml([r.loc.join(' · '), r.note].filter(Boolean).join(' · '))}</small>` : ''}</div>`; };
   const groupHtml = (M, di) => (g, gi) => `<section class="pi-group">
@@ -12453,11 +12568,7 @@ function openPortalImport(input) {
       ${mineCard(m)}
       ${m.t ? `<label class="pi-chg"><input type="checkbox" data-new="${di}-${ni}"${M.newOn[ni] ? ' checked' : ''}><span><b>Jetzt schon im Tagebuch anlegen</b> ${escHtml(m.r.s)}–${escHtml(m.r.e)}</span></label>` : ''}
     </section>`;
-  const rowHtml = (r) => `<li class="pi-row${r.self ? ' is-self' : ''}">
-      <span class="pi-unit"><b>${escHtml(r.u)}</b>${r.nr ? ` <span>${escHtml(r.nr)}</span>` : ''}</span>
-      <span class="pi-time">${escHtml(r.s)}–${escHtml(r.e)}</span>
-      <span class="pi-crew">${r.crew.map((n) => `<span${sameName(n, r.self) ? ' class="is-me"' : ''}>${escHtml(n)}</span>`).join(', ')}${r.open.length ? `${r.crew.length ? ', ' : ''}<i>${r.open.map(escHtml).join(', ')}</i>` : ''}</span>
-      ${r.note || r.loc.length ? `<small>${escHtml([r.loc.join(' · '), r.note].filter(Boolean).join(' · '))}</small>` : ''}</li>`;
+  const rowHtml = (r) => tdpRowHtml(r);
   const dayBody = (M, di) => `${changesHtml(M)}
       ${!M.mineRows.length ? '<p class="pi-msg">Du bist an diesem Tag in diesem Tagesdienstplan nicht eingeteilt.</p>' : ''}
       ${M.groups.map(groupHtml(M, di)).join('')}
@@ -12593,12 +12704,8 @@ function openPortalPlanView(key) {
     <div class="lp-head"><span class="lp-ic">📋</span><div class="lp-head-t"><h3>${escHtml(v.station || 'Tagesdienstplan')}</h3><span>${escHtml(d ? d.toLocaleDateString('de-AT', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' }) : v.date)} · Stand ${escHtml(at.toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit' }))} ${escHtml(formatTimeHM(at))}</span></div><button class="dialog-close lp-x" aria-label="Schließen">✕</button></div>
     <div class="dialog-body lp-body">
       ${v.rows.some((r) => r.self) ? '' : '<p class="pi-msg">Du bist in diesem Stand nicht eingeteilt.</p>'}
-      <ul class="pi-list">${v.rows.map((r) => `<li class="pi-row${r.self ? ' is-self' : ''}">
-        <span class="pi-unit"><b>${escHtml(r.u)}</b>${r.nr ? ` <span>${escHtml(r.nr)}</span>` : ''}</span>
-        <span class="pi-time">${escHtml(r.s)}–${escHtml(r.e)}</span>
-        <span class="pi-crew">${(r.crew || []).map((n) => `<span${sameName(n, r.self) ? ' class="is-me"' : ''}>${escHtml(n)}</span>`).join(', ')}${(r.open || []).length ? `${(r.crew || []).length ? ', ' : ''}<i>${r.open.map(escHtml).join(', ')}</i>` : ''}</span>
-        ${r.note || (r.loc || []).length ? `<small>${escHtml([(r.loc || []).join(' · '), r.note].filter(Boolean).join(' · '))}</small>` : ''}</li>`).join('')}</ul>
-      ${log.length ? `<div class="cp-sub">Änderungen · ${log.reduce((n, e) => n + e.changes.length, 0)}</div><ul class="pi-diff">${log.slice().reverse().map((e) => e.changes.map((c) => `<li${c.self ? ' class="is-self"' : ''}><small>${escHtml(new Date(e.at).toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit' }))} ${escHtml(formatTimeHM(new Date(e.at)))}</small> ${escHtml(c.t)}</li>`).join('')).join('')}</ul>` : ''}
+      <ul class="pi-list">${v.rows.map((r) => tdpRowHtml(r)).join('')}</ul>
+      ${tdpLogHtml(log)}
       <p class="cp-line">${svc ? 'Dieser Tag ist auch im Tagebuch – dort erscheint der Stand beim Dienst.' : 'Noch kein Dienst im Tagebuch. Wenn du den Dienst später übernimmst, ist dieser Stand samt Änderungen automatisch dabei.'}</p>
       <div class="ms-actions">
         <button type="button" class="btn-ghost pi-del" id="ppv-del">Löschen</button>
@@ -12626,15 +12733,11 @@ function svcTdpHtml(svc) {
   const d = pp && (!svc.tdp || pp.at >= svc.tdp.at) && (svc.tdp || pp.rows.some((r) => r.self)) ? pp : svc.tdp;
   if (!d || !Array.isArray(d.rows) || !d.rows.length) return '';
   const log = pp && Array.isArray(pp.log) ? pp.log : [];
-  const logHtml = log.length ? `<div class="cp-sub">Änderungen · ${log.reduce((n, e) => n + e.changes.length, 0)}</div><ul class="pi-diff">${log.slice().reverse().map((e) => e.changes.map((c) => `<li${c.self ? ' class="is-self"' : ''}><small>${escHtml(new Date(e.at).toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit' }))} ${escHtml(formatTimeHM(new Date(e.at)))}</small> ${escHtml(c.t)}</li>`).join('')).join('')}</ul>` : '';
+  const logHtml = tdpLogHtml(log);
   const at = new Date(d.at);
   const nCh = log.reduce((n, e) => n + e.changes.length, 0);
   return `<details class="dv-group pi-saved"><summary>${ICON_CAL}<span>Tagesdienstplan ${escHtml(d.station || '')}${nCh ? ` <em class="pi-badge">${nCh} Änderung${nCh === 1 ? '' : 'en'}</em>` : ''}</span><small>Stand ${escHtml(at.toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit' }))} ${escHtml(formatTimeHM(at))}</small></summary>
-    <ul class="pi-list">${d.rows.map((r) => `<li class="pi-row${r.self ? ' is-self' : ''}">
-      <span class="pi-unit"><b>${escHtml(r.u)}</b>${r.nr ? ` <span class="crew-link" role="button" data-vehicle="${escHtml(r.nr)}">${escHtml(r.nr)}</span>` : ''}</span>
-      <span class="pi-time">${escHtml(r.s)}–${escHtml(r.e)}</span>
-      <span class="pi-crew">${(r.crew || []).map((n) => (sameName(n, r.self) ? `<span class="is-me">${escHtml(n)}</span>` : `<span class="crew-link" role="button" data-colleague="${escHtml(n)}">${escHtml(n)}</span>`)).join(', ')}${(r.open || []).length ? `${(r.crew || []).length ? ', ' : ''}<i>${r.open.map(escHtml).join(', ')}</i>` : ''}</span>
-      ${r.note || (r.loc || []).length ? `<small>${escHtml([(r.loc || []).join(' · '), r.note].filter(Boolean).join(' · '))}</small>` : ''}</li>`).join('')}</ul>
+    <ul class="pi-list">${d.rows.map((r) => tdpRowHtml(r, { link: true })).join('')}</ul>
     ${logHtml}
     <div class="pi-del-row">
       ${log.length ? `<button type="button" class="btn-ghost pi-del" data-pd-svc-log="${escHtml(portalPlanKey(pp.station, pp.date))}">Änderungsverlauf löschen</button>` : ''}

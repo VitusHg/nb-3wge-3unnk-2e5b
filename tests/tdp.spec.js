@@ -1,0 +1,54 @@
+// Tagesdienstplan: Plätze in Reihenfolge (Fahrer:in zuerst), Warnung ohne Fahrer:in, Änderungsverlauf.
+// Alle Namen sind erfunden.
+const { test, expect } = require('@playwright/test');
+const { openApp, noErrors } = require('./helpers');
+
+test('Tagesdienstplan: Fahrer:in vor Sanitäter:in, Fahrzeug ohne Fahrer:in wird gewarnt; Verlauf gegliedert', async ({ page }, info) => {
+  const errors = await openApp(page);
+  const r = await page.evaluate(() => {
+    const FAHRER = 'EinsatzfahrerIn RTW/SEW bis 3.5 t', RS = 'RettungssanitäterIn';
+    const row = (o) => ({ g: 'Rettungsdienst', u: 'RTW', nr: '', s: '18:00', e: '06:00', crew: [], open: [], self: '', loc: [], note: '', ...o });
+    const mk = (rows, at) => ({ etb: 'tdp', station: 'Musterstadt', date: '2026-12-10', title: 'x', at, rows });
+    const v2 = [
+      row({ u: 'RTW', nr: '1611', s: '08:00', e: '18:00', crew: ['Muster Max'], open: [FAHRER], self: 'Muster Max' }),
+      row({ u: 'RTW', nr: '1635', crew: ['Beispiel Anna', 'Probe Paul'] }),
+      row({ u: 'RTW', nr: '1613', crew: ['Test Tina'], open: [RS] }),
+      row({ u: 'RTW 5,5t', nr: '1679', s: '17:30', open: [FAHRER.replace('3.5', '5.5'), RS], note: 'Durchfahrer, WT1/2/3' }),
+      row({ u: 'JUM', nr: '1630', crew: ['Demo Dora'] }),
+      row({ u: 'AMB', s: '18:00', e: '22:00', crew: ['Fiktiv Fritz'] }),
+    ];
+    const v1 = v2.slice(0, 5).map((x) => ({ ...x }));
+    v1[0] = { ...v1[0], crew: ['Probe Paul', 'Muster Max'], open: [] };
+    v1[1].nr = ''; v1[2].nr = ''; v1[4].nr = '';
+    v1[3] = { ...v1[3], s: '18:00', note: '' };
+    v1[1] = { ...v1[1], crew: ['Beispiel Anna'], open: [RS] };
+    recordPortalPlan(cleanTdpDay(mk(v1, Date.now() - 3600e3)));
+    const rec = recordPortalPlan(cleanTdpDay(mk(v2, Date.now())));
+    openPortalPlanView(rec.key);
+    const self = rec.entry.rows[0];
+    return { order: tdpSlots(self).map((x) => x.n || x.q), noDriver: tdpNoDriver(self), selfChange: rec.changes.filter((c) => c.self).map((c) => c.t),
+      // Reihenfolge aus dem Portal (pos) hat Vorrang
+      pos: tdpSlots(cleanTdpDay(mk([row({ crew: ['A B'], open: [RS], pos: 'co' })], 1)).rows[0]).map((x) => x.n || x.q) };
+  });
+  expect(r.order).toEqual(['EinsatzfahrerIn RTW/SEW bis 3.5 t', 'Muster Max']);
+  expect(r.noDriver).toBe(true);
+  expect(r.selfChange.some((t) => /keine:n Fahrer:in mehr/.test(t))).toBe(true);
+  expect(r.pos).toEqual(['A B', 'RettungssanitäterIn']);
+  const ov = page.locator('.ppv-ov');
+  const me = ov.locator('.pi-row.is-self');
+  await expect(me.locator('.pi-slot.is-crit')).toHaveText('Fahrer:in fehlt');
+  expect(await page.evaluate(() => tdpWarnHtml(state.portalPlans[Object.keys(state.portalPlans)[0]].rows[0]))).toContain('ohne Fahrer:in');
+  await expect(me.locator('.pi-crew')).toHaveText('Fahrer:in fehlt, Muster Max');
+  await expect(ov.locator('.pi-row').nth(2).locator('.pi-crew')).toHaveText('Test Tina, RS fehlt');
+  // ganz leeres Fahrzeug: Plätze in voller Länge, keine Warnung
+  await expect(ov.locator('.pi-row').nth(3).locator('.pi-slot.is-crit, .pi-slot.is-warn')).toHaveCount(0);
+  await expect(ov.locator('.pi-row').nth(3).locator('.pi-crew')).toHaveText('EinsatzfahrerIn RTW/SEW bis 5.5 t, RettungssanitäterIn');
+  // Verlauf: ein Stand, Nummernvergaben gebündelt, Zeitänderung als Marke
+  await expect(ov.locator('.pd-stand')).toHaveCount(1);
+  await expect(ov.locator('.pd-item.is-nr .pc')).toHaveCount(2);
+  await expect(ov.locator('.pc-time')).toContainText('18:00–06:00 → 17:30–06:00');
+  await expect(ov.locator('.pd-tag.is-add')).toHaveCount(1);
+  await page.waitForTimeout(400);
+  await ov.locator('.pi-box').screenshot({ path: test.info().outputPath(`tdp-${info.project.name}.png`) });
+  noErrors(errors);
+});
