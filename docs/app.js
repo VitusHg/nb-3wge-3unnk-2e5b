@@ -6575,7 +6575,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 226;
+const APP_VERSION = 227;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   profil: 'Profil',
@@ -15316,7 +15316,7 @@ function calLink(cfg = calCfg(), webcal = false) {
 const CAL_INC_FIELDS = [
   ['zeit', 'Uhrzeit', 'erste–letzte erfasste Zeit, hinter dem Stichwort'], ['ea', 'Einsatzart', ''], ['kz', 'Statistik-KZ', ''], ['veh', 'Weitere Einsatzmittel', ''],
   ['route', 'Start → Ziel', 'kann Adressen enthalten'], ['pzc', 'PZC', 'Diagnose, Alter, Priorität – Patientendaten'], ['naca', 'NACA', 'Patientendaten'], ['note', 'Notiz', 'kann Patientendaten enthalten'],
-  ['press', 'Polizeibericht', 'ganzer Text der gespeicherten Presseaussendung'], ['media', 'Medienberichte', 'nur die Links'],
+  ['press', 'Polizeibericht', 'ganzer Text der gespeicherten Presseaussendung'], ['media', 'Medienberichte', 'Quelle, Titel und Link'],
 ];
 const CAL_INC_DEFAULT = ['ea', 'kz', 'veh', 'note', 'press', 'media'];
 const CAL_INC_NEW = ['press', 'media']; // später dazugekommen: bei bestehender Auswahl einmalig mit an
@@ -15362,10 +15362,14 @@ function buildFeedIcs() {
       if (x.kind === 'article') { if (fields.has('media')) lines.push(`Artikel${x.source ? ' (' + one(x.source) + ')' : ''}: ${one(x.title) || one(x.text).slice(0, 120)}`); return; }
       const head = [one(x.title), one(x.date)].filter(Boolean).join(', ');
       const body = String(x.text || '').replace(/\s+/g, ' ').trim();
-      lines.push(`Polizeibericht${head ? ' (' + head + ')' : ''}: ${body || '—'}${x.url ? ' ' + x.url : ''}`);
+      lines.push(`Polizeibericht${head ? ' (' + head + ')' : ''}: ${body || '—'}`);
     });
-    // Medienberichte: nur die Links, je Zeile einer
-    if (fields.has('media')) (i.links || []).forEach((l) => { if (l.url) lines.push(l.url); });
+    // Medienberichte: „Quelle - Titel:“ und darunter der Link
+    if (fields.has('media')) (i.links || []).forEach((l) => {
+      if (!l.url) return;
+      const src = one(l.name) || portalName(l.url) || hostOf(l.url);
+      lines.push(`${[src, one(l.title)].filter(Boolean).join(' - ')}:`, l.url);
+    });
     return lines.join('\n');
   };
   for (const x of list) {

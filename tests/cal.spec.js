@@ -10,6 +10,7 @@ test('Kalender-Abo: kompakter Einsatztext, Polizeibericht ausgeschrieben, Medien
     const inc = state.services[0].incidents.find((i) => i.id === 'i2');
     Object.assign(inc, { lights: true, einsatzart: '3', statKz: '16', extraVehicles: ['Polizei'], note: 'Sturz im Bus' });
     inc.press[0].text = 'Erfundener Pressetext.\n\nZweiter Absatz.';
+    inc.links.push({ url: 'https://www.example.org/zwei', name: 'Beispielblatt', title: 'Schwerer Unfall' });
     inc.press.push({ id: 'p2', kind: 'article', source: 'Beispielblatt', title: 'Unfall im Ort', text: '' });
     const ics = buildFeedIcs().replace(/\r\n[ \t]/g, '');
     const line = ics.split(/\r\n/).find((l) => l.startsWith('DESCRIPTION:') && l.includes('VU PKW'));
@@ -20,8 +21,10 @@ test('Kalender-Abo: kompakter Einsatztext, Polizeibericht ausgeschrieben, Medien
   expect(block).toContain('Weitere EM: Polizei');
   expect(block).toContain('B54 → KH Musterstadt');
   expect(block).toMatch(/\n3 – /);
-  expect(block).toContain('Polizeibericht (Verkehrsunfall mit zwei Verletzten, 01.12.2026 18:00): Erfundener Pressetext. Zweiter Absatz. https://www.polizei.gv.at/');
+  expect(block).toContain('Polizeibericht (Verkehrsunfall mit zwei Verletzten, 01.12.2026 18:00): Erfundener Pressetext. Zweiter Absatz.\n');
+  expect(block).not.toContain('polizei.gv.at');
   expect(block).toContain('Artikel (Beispielblatt): Unfall im Ort');
-  expect(block).toContain('\nhttps://www.example.org/bericht');
+  expect(block).toContain('\nUnfall auf der B54:\nhttps://www.example.org/bericht');
+  expect(block).toContain('\nBeispielblatt - Schwerer Unfall:\nhttps://www.example.org/zwei');
   noErrors(errors);
 });
