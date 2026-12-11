@@ -54,3 +54,55 @@ test('Dienstplan: Desktop mit Liste und Ansicht, mobil Karten wie bisher', async
   }
   noErrors(errors);
 });
+
+test('Tagesdienstplan: Suche und Filter; eigener Dienstplan-Verlauf steht über dem allgemeinen', async ({ page }) => {
+  const errors = await openApp(page);
+  const key = await page.evaluate(() => {
+    const row = (o) => ({ g: 'Rettungsdienst', u: 'RTW', nr: '', s: '06:00', e: '18:00', crew: [], open: [], self: '', loc: [], note: '', ...o });
+    const rec = recordPortalPlan(cleanTdpDay({ etb: 'tdp', station: 'Musterstadt', date: '2026-12-10', title: 'x', at: Date.now(), rows: [
+      row({ nr: '1611', crew: ['Muster Max'], open: ['RettungssanitäterIn'], self: 'Muster Max', loc: ['Wache'] }),
+      row({ nr: '1635', crew: ['Test Tina', 'Demo Dora'], loc: ['Wache'] }),
+      row({ u: 'KTW', nr: '1701', s: '07:00', e: '15:00', crew: ['Probe Paul', 'Fiktiv Fritz'], loc: ['Außenstelle'] }),
+      row({ u: 'AMB', s: '18:00', e: '22:00', crew: ['Beispiel Anna'], note: 'Veranstaltung', loc: ['Wache'] }),
+    ] }));
+    openPortalPlanView(rec.key);
+    return rec.key;
+  });
+  const ov = page.locator('.ppv-ov');
+  const rows = ov.locator('.pi-row:visible');
+  await expect(rows).toHaveCount(4);
+  await expect(ov.locator('select[data-tf="typ"] option')).toHaveText(['Alle Typen', 'AMB', 'KTW', 'RTW']);
+  await expect(ov.locator('select[data-tf="zeit"] option')).toHaveText(['Alle Zeiten', 'Beginn 06:00', 'Beginn 07:00', 'Beginn 18:00']);
+  await ov.locator('[data-tm="self"]').click();
+  await expect(rows).toHaveCount(1);
+  await ov.locator('[data-tm="open"]').click();
+  await expect(rows).toHaveCount(1);
+  await ov.locator('[data-tm="all"]').click();
+  await ov.locator('select[data-tf="ort"]').selectOption('Wache');
+  await expect(rows).toHaveCount(3);
+  await ov.locator('.tdp-q input').fill('veranstalt');
+  await expect(rows).toHaveCount(1);
+  await expect(ov.locator('.tdp-n')).toHaveText('1 von 4');
+  await ov.locator('.tdp-reset').click();
+  await expect(rows).toHaveCount(4);
+  await page.waitForTimeout(300);
+  await ov.locator('.pi-box').screenshot({ path: test.info().outputPath('tdp-filter.png') });
+  noErrors(errors);
+});
+
+test('Dienstplan-Ansicht: Mein Verlauf vor dem Tagesdienstplan-Verlauf', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'Desktop-Ansicht');
+  const errors = await openApp(page);
+  await withPlan(page);
+  await page.evaluate(() => {
+    const s = readIcsCache().shifts[0];
+    const h = readDpHistory();
+    const k = s.uid;
+    h[k] = { uid: k, entries: [{ at: Date.now() - 864e5, type: 'changed', before: { s: +new Date(s.start) - 36e5, e: +new Date(s.end), t: s.summary, l: s.location }, now: { s: +new Date(s.start), e: +new Date(s.end), t: s.summary, l: s.location } }], last: { s: +new Date(s.start), e: +new Date(s.end), t: s.summary, l: s.location } };
+    lsSet(DP_HISTORY_KEY, JSON.stringify({ history: h }));
+    const c = readIcsCache(); renderDpShifts(c.shifts, document.getElementById('dienstplan-container'));
+  });
+  const log = page.locator('#dp-detail .svt-log');
+  await expect(log.locator('.cp-sub').first()).toContainText('Mein Dienstplan-Verlauf');
+  noErrors(errors);
+});

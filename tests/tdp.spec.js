@@ -85,3 +85,13 @@ test('Dienstansicht: eine Knopfleiste, Tagesdienstplan öffnet als Popup', async
   await expect(page.locator('.dv-chips .dv-chip.is-tdp em')).toHaveText('⚠');
   noErrors(errors);
 });
+
+test('Fahrzeugname aus dem Tagesdienstplan: Typ ohne Tonnage + Funknummer', async ({ page }) => {
+  const errors = await openApp(page);
+  const r = await page.evaluate(() => [
+    tdpVehicleName({ u: 'RTW 5,5t', nr: '1643' }), tdpVehicleName({ u: 'RTW', nr: '1638' }), tdpVehicleName({ u: 'AMB', nr: '' }),
+    tdpVehicleName({ u: 'RTW 5,5t', nr: '1643' }, 'nr'), vehNoTons('RTW 5.5 t 1679'),
+  ]);
+  expect(r).toEqual(['RTW 1643', 'RTW 1638', 'AMB', '1643', 'RTW 1679']);
+  noErrors(errors);
+});

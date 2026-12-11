@@ -5366,3 +5366,23 @@ a.press-view.media-link .press-st { flex: 1; min-width: 0; }
 @media (min-width: 1300px) {
   #dp-detail .svt-cols { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 }
+
+/* ── Tagesdienstplan: Suche und Filter ── */
+.tdp-filter { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 10px; }
+.tdp-seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 2px; border-radius: 9px; background: var(--fill); }
+.tdp-seg button { border: 0; background: none; color: var(--text); font: inherit; font-size: 13px; font-weight: 500; padding: 6px 4px; border-radius: 7px; cursor: pointer; }
+.tdp-seg button i { font-style: normal; color: var(--text2); margin-left: 2px; }
+.tdp-seg button[aria-pressed="true"] { background: var(--card); font-weight: 650; box-shadow: 0 1px 3px rgba(0,0,0,.14); }
+.tdp-seg button:disabled { opacity: .4; cursor: default; }
+.tdp-frow { display: flex; flex-wrap: wrap; gap: 8px; }
+.tdp-filter .tdp-q { flex: 2 1 220px; display: flex; flex-direction: row; margin: 0; align-items: center; gap: 6px; min-width: 0; padding: 0 8px 0 10px; border-radius: 10px; background: var(--fill); }
+.tdp-q svg { width: 16px; height: 16px; flex: none; fill: none; stroke: var(--text2); stroke-width: 1.8; stroke-linejoin: round; }
+.tdp-filter .tdp-q input { flex: 1; min-width: 0; width: auto; height: auto; margin: 0; border: 0; background: none; box-shadow: none; padding: 8px 0; font: inherit; font-size: 15px; color: var(--text); outline: none; }
+.tdp-n { font-size: 12px; color: var(--text2); white-space: nowrap; }
+.tdp-reset { border: 0; background: none; color: var(--text2); font-size: 14px; padding: 4px; cursor: pointer; }
+.tdp-filter .tdp-frow select { flex: 1 1 110px; width: auto; min-width: 0; height: auto; margin: 0; padding: 8px 10px; border-radius: 10px; border: 0; background-color: var(--fill); color: var(--text); font: inherit; font-size: 14px; }
+.pi-list > .pi-row[hidden] { display: none; }
+.tdp-none { color: var(--text2); font-size: 14px; margin: 6px 0; }
+.my-hist { margin-bottom: 10px; }
+.my-hist .cp-sub { color: var(--accent); }
+@media (max-width: 520px) { .tdp-filter .tdp-q { flex-basis: 100%; } .tdp-filter .tdp-frow select { flex-basis: calc(33% - 6px); font-size: 14px; padding: 7px 6px; } }

@@ -6575,7 +6575,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 229;
+const APP_VERSION = 230;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   zugang: 'Anmeldung & Worker',
@@ -7903,7 +7903,7 @@ function renameVehicle(oldName, newName, since = '') {
 function vehicleRenameSuggestions() {
   const full = new Map();
   const rows = [...Object.values(state.portalPlans || {}).flatMap((p) => p.rows || []), ...state.services.flatMap((s) => (s.tdp && s.tdp.rows) || [])];
-  rows.forEach((r) => { if (r && r.nr && r.u) { const k = String(r.nr).trim().toLowerCase(); if (!full.has(k)) full.set(k, `${String(r.u).trim()} ${String(r.nr).trim()}`); } });
+  rows.forEach((r) => { if (r && r.nr && r.u) { const nw = tdpVehicleName(r, 'full'); [String(r.nr), `${r.u} ${r.nr}`].forEach((k) => { k = k.trim().toLowerCase(); if (!full.has(k)) full.set(k, nw); }); } });
   const names = [...new Set([...allVehicleNames(), ...allIncidentsFlat().flatMap((i) => i.extraVehicles || [])])];
   return names.filter((v) => full.has(v.trim().toLowerCase()) && !sameName(full.get(v.trim().toLowerCase()), v)).map((v) => [v, full.get(v.trim().toLowerCase())]);
 }
@@ -11786,6 +11786,7 @@ function renderDpDetail() {
   const plan = t ? t.d : hit ? hit.plan : null;
   const log = t ? t.log : hit && Array.isArray(hit.plan.log) ? hit.plan.log : [];
   const noDrv = plan ? plan.rows.filter((r) => r.self && tdpNoDriver(r)) : [];
+  const myHist = dpMyHistHtml(i.saved ? historyKeysForService(i.saved).join(',') : i.histKey);
   const day = a.toLocaleDateString('de-AT', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
   el.innerHTML = `
     <div class="dpd-head">
@@ -11812,12 +11813,14 @@ function renderDpDetail() {
       ${plan ? `
         ${noDrv.length ? `<p class="pi-msg is-warn">⚠ Auf deinem Fahrzeug ${escHtml(noDrv.map(tdpLabel).join(', '))} ist noch kein:e Fahrer:in eingeteilt.</p>` : ''}
         <div class="svt-cols">
-          <div class="svt-plan"><ul class="pi-list">${plan.rows.map((r) => tdpRowHtml(r, { link: true })).join('')}</ul></div>
-          ${log.length ? `<div class="svt-log">${tdpLogHtml(log)}</div>` : ''}
+          <div class="svt-plan">${tdpListHtml(plan.rows, { link: true })}</div>
+          ${log.length || myHist ? `<div class="svt-log">${myHist}${tdpLogHtml(log)}</div>` : ''}
         </div>`
-        : `<p class="dp-shift-meta">Für diesen Tag ist noch kein Tagesdienstplan gespeichert.${i.dpLink ? ' Über „Dienstplan“ im Portal öffnen und mit dem Lesezeichen übernehmen.' : ''}</p>`}
+        : `<p class="dp-shift-meta">Für diesen Tag ist noch kein Tagesdienstplan gespeichert.${i.dpLink ? ' Über „Dienstplan“ im Portal öffnen und mit dem Lesezeichen übernehmen.' : ''}</p>${myHist}`}
     </div>`;
   wireDpShiftActions(el, i);
+  if (plan) wireTdpFilter(el, plan.rows);
+  wireHistItems(el);
   el.scrollTop = 0;
 }
 // Pfeiltasten wechseln den Dienst (nur Desktop-Ansicht)
@@ -11977,7 +11980,7 @@ function planValuesFromShift(shift) {
   return {
     startAt: localDtStr(new Date(shift.start)),
     endAt: localDtStr(new Date(shift.end)),
-    vehicle: shift.summary || '',
+    vehicle: vehNoTons(shift.summary || ''),
     location,
     colleagues: parsed.colleagues,
   };
@@ -12300,9 +12303,12 @@ function tdpRowTimes(date, r) {
   return { a, b, startAt: localDtStr(a), endAt: localDtStr(b) };
 }
 const PORTAL_VEHFMT_KEY = 'etb_portal_vehfmt', PORTAL_KEEP_KEY = 'etb_portal_keep';
-function tdpVehicleName(r, fmt = lsGet(PORTAL_VEHFMT_KEY) || 'nr') {
-  if (!r.nr) return r.u;
-  return fmt === 'full' ? `${r.u} ${r.nr}`.trim() : r.nr;
+/** Fahrzeugtyp ohne Tonnage: „RTW 5,5t“ → „RTW“. */
+const vehNoTons = (x) => String(x || '').replace(/\s*\d+(?:[,.]\d+)?\s*t\b/gi, '').replace(/\s+/g, ' ').trim();
+/** Name im Tagebuch: „RTW 1643“ (Typ ohne Tonnage + Funknummer) oder nur die Nummer. */
+function tdpVehicleName(r, fmt = lsGet(PORTAL_VEHFMT_KEY) || 'full') {
+  if (!r.nr) return vehNoTons(r.u);
+  return fmt === 'full' ? `${vehNoTons(r.u)} ${r.nr}`.trim() : r.nr;
 }
 // ── Besatzung in Reihenfolge der Plätze ──────────────────────────────────
 // Das Portal zeigt die Plätze einer Ressource der Reihe nach (beim RTW: Fahrer:in, Sanitäter:in,
@@ -12350,6 +12356,64 @@ function tdpRowHtml(r, { link = false } = {}) {
       <span class="pi-time">${escHtml(r.s)}–${escHtml(r.e)}</span>
       <span class="pi-crew">${tdpCrewHtml(r, { link })}</span>
       ${r.note || (r.loc || []).length ? `<small>${escHtml([(r.loc || []).join(' · '), r.note].filter(Boolean).join(' · '))}</small>` : ''}</li>`;
+}
+
+// ── Tagesdienstplan: Suche und Filter (Alle/Meine/Offen, Typ, Beginn, Standort) ──
+let tdpQ = { mode: 'all', q: '', typ: '', zeit: '', ort: '' };
+const tdpFold = (x) => String(x || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ');
+function tdpRowInfo(r) {
+  return { typ: String(r.u || '').split(' ')[0], zeit: r.s || '', ort: (r.loc || [])[0] || '',
+    self: !!r.self, open: (r.open || []).length > 0,
+    text: tdpFold([r.u, r.nr, r.s, r.e, (r.crew || []).join(' '), (r.open || []).join(' '), (r.loc || []).join(' '), r.note].join(' ')) };
+}
+/** Plan-Liste samt Filterleiste (ab 4 Fahrzeugen). */
+function tdpListHtml(rows, opts = {}) {
+  const list = `<ul class="pi-list">${rows.map((r) => tdpRowHtml(r, opts)).join('')}</ul>`;
+  if (rows.length < 4) return list;
+  const infos = rows.map(tdpRowInfo);
+  const uniq = (k) => [...new Set(infos.map((i) => i[k]).filter(Boolean))].sort();
+  const sel = (k, all, fmt) => { const v = uniq(k); return v.length > 1 ? `<select data-tf="${k}" aria-label="${all}"><option value="">${all}</option>${v.map((x) => `<option value="${escHtml(x)}">${escHtml(fmt(x))}</option>`).join('')}</select>` : ''; };
+  const n = { all: rows.length, self: infos.filter((i) => i.self).length, open: infos.filter((i) => i.open).length };
+  return `<div class="tdp-filter">
+    <div class="tdp-seg" role="group" aria-label="Fahrzeuge filtern">${[['all', 'Alle'], ['self', 'Meine'], ['open', 'Offen']].map(([k, l]) => `<button type="button" data-tm="${k}"${k !== 'all' && !n[k] ? ' disabled' : ''}>${l} <i>${n[k]}</i></button>`).join('')}</div>
+    <div class="tdp-frow">
+      <div class="tdp-q"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6.2 7.4V19l-3.6-1.8v-4.8z"/></svg><input type="search" placeholder="Fahrzeug, Name, Notiz …" aria-label="Tagesdienstplan durchsuchen" autocomplete="off" enterkeyhint="search"><span class="tdp-n"></span><button type="button" class="tdp-reset" aria-label="Suche und Filter zurücksetzen" title="Zurücksetzen" hidden>✕</button></div>
+      ${sel('typ', 'Alle Typen', (x) => x)}${sel('zeit', 'Alle Zeiten', (x) => 'Beginn ' + x)}${sel('ort', 'Alle Standorte', (x) => x)}
+    </div>
+  </div>${list}<p class="tdp-none" hidden>Kein Fahrzeug passt zum Filter.</p>`;
+}
+/** Filterleiste in einem Container verdrahten (Zustand gilt für alle Ansichten). */
+function wireTdpFilter(root, rows) {
+  const bar = root && root.querySelector('.tdp-filter');
+  if (!bar) return;
+  const infos = rows.map(tdpRowInfo);
+  const lis = [...root.querySelectorAll('.pi-list > .pi-row')];
+  const q = bar.querySelector('input');
+  const apply = () => {
+    const words = tdpFold(tdpQ.q).split(' ').filter(Boolean);
+    let shown = 0;
+    lis.forEach((li, i) => {
+      const x = infos[i];
+      const ok = x && (tdpQ.mode === 'self' ? x.self : tdpQ.mode === 'open' ? x.open : true)
+        && (!tdpQ.typ || x.typ === tdpQ.typ) && (!tdpQ.zeit || x.zeit === tdpQ.zeit) && (!tdpQ.ort || x.ort === tdpQ.ort)
+        && words.every((w) => x.text.includes(w));
+      li.hidden = !ok; if (ok) shown++;
+    });
+    const active = words.length || tdpQ.typ || tdpQ.zeit || tdpQ.ort || tdpQ.mode !== 'all';
+    bar.querySelector('.tdp-n').textContent = active ? `${shown} von ${lis.length}` : '';
+    bar.querySelector('.tdp-reset').hidden = !active;
+    bar.querySelectorAll('[data-tm]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tm === tdpQ.mode)));
+    const none = root.querySelector('.tdp-none'); if (none) none.hidden = shown > 0;
+  };
+  // gemerkte Auswahl, die es in diesem Plan nicht gibt, verwerfen
+  bar.querySelectorAll('select[data-tf]').forEach((s) => { if (![...s.options].some((o) => o.value === tdpQ[s.dataset.tf])) tdpQ[s.dataset.tf] = ''; s.value = tdpQ[s.dataset.tf]; s.onchange = () => { tdpQ[s.dataset.tf] = s.value; apply(); }; });
+  ['typ', 'zeit', 'ort'].forEach((k) => { if (!bar.querySelector(`select[data-tf="${k}"]`)) tdpQ[k] = ''; });
+  if (tdpQ.mode !== 'all' && bar.querySelector(`[data-tm="${tdpQ.mode}"]`).disabled) tdpQ.mode = 'all';
+  q.value = tdpQ.q;
+  q.oninput = () => { tdpQ.q = q.value; apply(); };
+  bar.querySelectorAll('[data-tm]').forEach((b) => { b.onclick = () => { tdpQ.mode = b.dataset.tm; apply(); }; });
+  bar.querySelector('.tdp-reset').onclick = (e) => { e.preventDefault(); tdpQ = { mode: 'all', q: '', typ: '', zeit: '', ort: '' }; q.value = ''; bar.querySelectorAll('select').forEach((s) => { s.value = ''; }); apply(); };
+  apply();
 }
 
 // ── Änderungsverlauf übersichtlich ─────────────────────────────────────────
@@ -12683,7 +12747,7 @@ function openPortalImport(input) {
   const multi = !!(input && input.multi);
   const days = multi ? input.days : [input];
   const missing = multi ? input.missing || [] : [];
-  const fmt = lsGet(PORTAL_VEHFMT_KEY) || 'nr';
+  const fmt = lsGet(PORTAL_VEHFMT_KEY) || 'full';
   const keep = lsGet(PORTAL_KEEP_KEY) !== '0';
   const models = days.map((d) => portalDayModel(d, fmt));
   const fmtDay = (iso, long) => parseLocalDt(iso + 'T12:00').toLocaleDateString('de-AT', long ? { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' } : { weekday: 'short', day: '2-digit', month: '2-digit' });
@@ -12747,7 +12811,7 @@ function openPortalImport(input) {
     <div class="lp-head"><span class="lp-ic">📋</span><div class="lp-head-t">${head}</div><button class="dialog-close lp-x" aria-label="Schließen">✕</button></div>
     <div class="dialog-body lp-body">
       ${body}
-      ${anyNr ? `<div class="pi-fmt"><span>Fahrzeug eintragen als</span><div class="pm-seg"><button type="button" data-fmt="nr"${fmt === 'nr' ? ' class="is-on"' : ''}>${escHtml(anyNr.r.nr)}</button><button type="button" data-fmt="full"${fmt === 'full' ? ' class="is-on"' : ''}>${escHtml(anyNr.r.u + ' ' + anyNr.r.nr)}</button></div></div>` : ''}
+      ${anyNr ? `<div class="pi-fmt"><span>Fahrzeug eintragen als</span><div class="pm-seg"><button type="button" data-fmt="nr"${fmt === 'nr' ? ' class="is-on"' : ''}>${escHtml(anyNr.r.nr)}</button><button type="button" data-fmt="full"${fmt === 'full' ? ' class="is-on"' : ''}>${escHtml(tdpVehicleName(anyNr.r, 'full'))}</button></div></div>` : ''}
       ${hasAction ? `<label class="pi-chg"><input type="checkbox" id="pi-keep"${keep ? ' checked' : ''}><span><b>${multi ? 'Ganze Tagesdienstpläne beim jeweiligen Dienst speichern' : 'Ganzen Tagesdienstplan beim Dienst speichern'}</b> – alle Fahrzeuge mit Besatzung${multi ? '' : `, Stand ${escHtml(formatTimeHM(new Date(days[0].at)))}`}</span></label>` : ''}
       <div class="ms-actions">
         <button type="button" class="btn-secondary" id="pi-cancel">${hasAction ? 'Abbrechen' : 'Schließen'}</button>
@@ -12758,7 +12822,7 @@ function openPortalImport(input) {
   ov.querySelector('.dialog-close').onclick = close;
   ov.querySelector('#pi-cancel').onclick = close;
   ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
-  ov.querySelectorAll('[data-fmt]').forEach((b) => b.addEventListener('click', () => { lsSet(PORTAL_VEHFMT_KEY, b.dataset.fmt === 'full' ? 'full' : null); ov.remove(); openPortalImport(input); }));
+  ov.querySelectorAll('[data-fmt]').forEach((b) => b.addEventListener('click', () => { lsSet(PORTAL_VEHFMT_KEY, b.dataset.fmt === 'nr' ? 'nr' : null); ov.remove(); openPortalImport(input); }));
   const allNew = ov.querySelector('#pi-allnew');
   if (allNew) {
     const boxes = [...ov.querySelectorAll('[data-new]')];
@@ -12841,7 +12905,7 @@ function openPortalPlanView(key) {
     <div class="lp-head"><span class="lp-ic">📋</span><div class="lp-head-t"><h3>${escHtml(v.station || 'Tagesdienstplan')}</h3><span>${escHtml(d ? d.toLocaleDateString('de-AT', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' }) : v.date)} · Stand ${escHtml(at.toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit' }))} ${escHtml(formatTimeHM(at))}</span></div><button class="dialog-close lp-x" aria-label="Schließen">✕</button></div>
     <div class="dialog-body lp-body">
       ${v.rows.some((r) => r.self) ? '' : '<p class="pi-msg">Du bist in diesem Stand nicht eingeteilt.</p>'}
-      <ul class="pi-list">${v.rows.map((r) => tdpRowHtml(r)).join('')}</ul>
+      ${tdpListHtml(v.rows)}
       ${tdpLogHtml(log)}
       <p class="cp-line">${svc ? 'Dieser Tag ist auch im Tagebuch – dort erscheint der Stand beim Dienst.' : 'Noch kein Dienst im Tagebuch. Wenn du den Dienst später übernimmst, ist dieser Stand samt Änderungen automatisch dabei.'}</p>
       <div class="ms-actions">
@@ -12854,6 +12918,7 @@ function openPortalPlanView(key) {
   ov.querySelector('.dialog-close').onclick = close;
   ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
   ov.querySelector('#ppv-del').onclick = () => { if (!confirm('Diesen gespeicherten Tagesdienstplan samt Verlauf löschen?')) return; deletePortalData(key); close(); toast('Gelöscht.', 'success', 1500); refreshAfterPlanChange(); };
+  wireTdpFilter(ov, v.rows);
   const sb = ov.querySelector('#ppv-svc'); if (sb) sb.onclick = () => { close(); setTimeout(() => { selectedServiceId = svc.id; switchTab('dienste'); openServiceDetail(svc.id); }, 220); };
   document.body.appendChild(ov);
 }
@@ -12889,6 +12954,7 @@ function openSvcTdp(svcId) {
   const day = parseLocalDt((d.date || (svc.startAt || '').slice(0, 10)) + 'T12:00');
   const dpUrl = dienstplanUrl(svc);
   const mine = d.rows.filter((r) => r.self && tdpNoDriver(r));
+  const myHist = dpMyHistHtml(historyKeysForService(svc).join(','));
   const ov = document.createElement('div');
   ov.className = 'dialog-overlay lp-ov pi-ov svt-ov';
   ov.innerHTML = `<div class="dialog-box lp-box pi-box svt-box" style="--mc:#ff3b30">
@@ -12896,8 +12962,8 @@ function openSvcTdp(svcId) {
     <div class="dialog-body lp-body">
       ${mine.length ? `<p class="pi-msg is-warn">⚠ Auf deinem Fahrzeug ${escHtml(mine.map(tdpLabel).join(', '))} ist noch kein:e Fahrer:in eingeteilt.</p>` : ''}
       <div class="svt-cols">
-        <div class="svt-plan"><ul class="pi-list">${d.rows.map((r) => tdpRowHtml(r, { link: true })).join('')}</ul></div>
-        ${log.length ? `<div class="svt-log">${tdpLogHtml(log)}</div>` : ''}
+        <div class="svt-plan">${tdpListHtml(d.rows, { link: true })}</div>
+        ${log.length || myHist ? `<div class="svt-log">${myHist}${tdpLogHtml(log)}</div>` : ''}
       </div>
     </div>
     <div class="dialog-footer svt-foot">
@@ -12909,6 +12975,8 @@ function openSvcTdp(svcId) {
   const close = () => { ov.classList.add('closing'); setTimeout(() => ov.remove(), 200); };
   ov.querySelector('.lp-x').onclick = close;
   ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
+  wireTdpFilter(ov, d.rows);
+  wireHistItems(ov);
   document.body.appendChild(ov);
 }
 document.addEventListener('click', (e) => {
@@ -13883,16 +13951,8 @@ function historyEntryHtml(e) {
   </li>`;
 }
 
-function openHistorySheet(key, { expand = false, svcId = null, fresh = false } = {}) {
-  if (!fresh) {
-    // gleich mit dem lokalen Stand öffnen, dann den aktuellen vom Worker nachladen
-    refreshDpHistory(() => {
-      const dlg = document.getElementById('dialog-history');
-      if (!dlg || dlg.style.display === 'none') return;
-      const sv = svcId && state.services.find((x) => x.id === svcId);
-      openHistorySheet((sv && historyKeysForService(sv).join(',')) || key, { expand, svcId, fresh: true });
-    });
-  }
+/** Persönlicher Verlauf (ICS-Dienstplan) zu einem oder mehreren Schlüsseln (zusammengefasster Dienst). */
+function dpHistItem(key) {
   const history = readDpHistory();
   const multi = String(key).split(',').filter((k) => history[k]);
   let item = multi.length > 1 ? null : history[key];
@@ -13911,6 +13971,43 @@ function openHistorySheet(key, { expand = false, svcId = null, fresh = false } =
       .map((c) => ({ at: c.at, type: c.type, now: c.now, before: c.before }));
     if (entries.length) item = { uid: key, entries, last: entries[entries.length - 1].now || entries[entries.length - 1].before };
   }
+  return item || null;
+}
+function dpHistListHtml(item) {
+  return `<ol class="hist-list">${item.entries.slice().reverse().map((e) => { const h = historyEntryHtml(e); return e.part ? h.replace('<span class="hist-at">', `<span class="hist-part">${escHtml(e.part)}</span><span class="hist-at">`) : h; }).join('')}</ol>`;
+}
+/** Änderungen auf-/zuklappen (immer höchstens eine offen). */
+function wireHistItems(box, expand = false) {
+  const items = box.querySelectorAll('.hist-item.is-expandable');
+  const toggle = (li) => {
+    const open = !li.classList.contains('is-open');
+    items.forEach((x) => { x.classList.remove('is-open'); x.setAttribute('aria-expanded', 'false'); });
+    if (open) { li.classList.add('is-open'); li.setAttribute('aria-expanded', 'true'); }
+  };
+  items.forEach((li) => {
+    li.addEventListener('click', () => toggle(li));
+    li.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); toggle(li); } });
+  });
+  if (items.length && (expand || items.length === 1)) toggle(items[0]);
+}
+/** Mein Verlauf aus dem Dienstplan – steht über dem allgemeinen Tagesdienstplan-Verlauf. */
+function dpMyHistHtml(key) {
+  const item = key && dpHistItem(key);
+  if (!item || !item.entries || !item.entries.length) return '';
+  return `<div class="my-hist"><div class="cp-sub">Mein Dienstplan-Verlauf · ${item.entries.length}</div>${dpHistListHtml(item)}</div>`;
+}
+
+function openHistorySheet(key, { expand = false, svcId = null, fresh = false } = {}) {
+  if (!fresh) {
+    // gleich mit dem lokalen Stand öffnen, dann den aktuellen vom Worker nachladen
+    refreshDpHistory(() => {
+      const dlg = document.getElementById('dialog-history');
+      if (!dlg || dlg.style.display === 'none') return;
+      const sv = svcId && state.services.find((x) => x.id === svcId);
+      openHistorySheet((sv && historyKeysForService(sv).join(',')) || key, { expand, svcId, fresh: true });
+    });
+  }
+  const item = dpHistItem(key);
   const box = document.getElementById('hist-body');
   if (!box) return;
   if (!item) { toast('Zu diesem Dienst gibt es keinen Verlauf.', 'info'); return; }
@@ -13924,21 +14021,9 @@ function openHistorySheet(key, { expand = false, svcId = null, fresh = false } =
       ${removed ? '<span class="dp-chg-badge is-removed">Ausgefallen</span>' : ''}
       ${item.multi ? `<span class="hist-multi">🔗 aus ${item.multi} Dienstplan-Einträgen</span>` : ''}
     </div>
-    <ol class="hist-list">${item.entries.slice().reverse().map((e) => { const h = historyEntryHtml(e); return e.part ? h.replace('<span class="hist-at">', `<span class="hist-part">${escHtml(e.part)}</span><span class="hist-at">`) : h; }).join('')}</ol>
+    ${dpHistListHtml(item)}
     <p class="hist-foot">Tippe auf eine Änderung, um den ganzen Eintrag vorher und nachher zu sehen. Aufgezeichnet vom Dienstplan-Worker seit dem Einrichten der Benachrichtigungen. Gespeichert bis 30 Tage nach Dienstende.</p>`;
-  const items = box.querySelectorAll('.hist-item.is-expandable');
-  // immer höchstens eine Änderung aufgeklappt
-  const toggle = (li) => {
-    const open = !li.classList.contains('is-open');
-    items.forEach((x) => { x.classList.remove('is-open'); x.setAttribute('aria-expanded', 'false'); });
-    if (open) { li.classList.add('is-open'); li.setAttribute('aria-expanded', 'true'); }
-  };
-  items.forEach((li) => {
-    li.addEventListener('click', () => toggle(li));
-    li.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); toggle(li); } });
-  });
-  // aus einer Mitteilung (neueste Änderung) oder nur eine Änderung: gleich aufgeklappt zeigen
-  if (items.length && (expand || items.length === 1)) toggle(items[0]);
+  wireHistItems(box, expand);
   openDialog('dialog-history');
 }
 
