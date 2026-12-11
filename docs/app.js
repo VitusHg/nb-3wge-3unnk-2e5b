@@ -6575,7 +6575,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 228;
+const APP_VERSION = 229;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   zugang: 'Anmeldung & Worker',
@@ -11620,7 +11620,9 @@ async function loadDpShifts(force = false) {
   const headActions = document.getElementById('dp-head-actions');
   if (headActions) headActions.hidden = false; // Tagesdienstplan geht auch ohne Kalender
   ['btn-dp-reload', 'btn-dp-inbox'].forEach((id) => { const b = document.getElementById(id); if (b) b.hidden = !dpConfigured(); });
+  const split = container.closest('.dp-split');
   if (!dpConfigured()) {
+    if (split) split.classList.remove('has-detail');
     if (statusEl) statusEl.textContent = '—';
     container.innerHTML = '<div class="empty-hint">Noch kein Dienstplan verbunden.<br><button type="button" class="btn-primary dp-connect" style="margin-top:14px">Dienstplan verbinden</button></div>';
     const btn = container.querySelector('.dp-connect');
@@ -11649,6 +11651,7 @@ async function loadDpShifts(force = false) {
   } catch (err) {
     if (seq !== dpLoadSeq) return;
     if (statusEl) { statusEl.textContent = 'Nicht erreichbar'; statusEl.classList.add('is-stale'); }
+    if (split) split.classList.remove('has-detail');
     container.innerHTML = `<div class="empty-hint">Dienstplan konnte nicht geladen werden.<br><small>${escHtml(err.message || String(err))}</small><br><button class="btn-secondary dp-retry" style="margin-top:12px">Erneut versuchen</button></div>`;
     const retry = container.querySelector('.dp-retry');
     if (retry) retry.addEventListener('click', () => loadDpShifts(true));
@@ -11657,11 +11660,52 @@ async function loadDpShifts(force = false) {
   }
 }
 
+/** Desktop: Dienstplan als Liste links + Ansicht rechts (wie das Tagebuch). */
+function dpWide() { return window.matchMedia('(min-width: 900px)').matches; }
+const dpShiftKey = (s) => `${s.uid || ''}|${s.start}`;
+let dpSelKey = null;
+
+/** Alles, was Karte und Ansicht über einen Dienstplan-Eintrag wissen müssen. */
+function dpShiftInfo(s, ctx) {
+  const saved = findSavedServiceForShift(s);
+  const savedChange = saved ? pendingPlanChange(saved) : null;
+  const savedPlan = saved ? planShiftForService(saved) : null;
+  return {
+    s, saved, savedChange,
+    partOf: savedPlan && savedPlan.parts ? `Teil von ${dpFormatTime(savedPlan.start)}–${dpFormatTime(savedPlan.end)} im Tagebuch` : '',
+    chain: !saved && ctx.chainStart.get(s),
+    dpLink: (saved && dienstplanUrl(saved)) || dienstplanUrl({ location: s.location || '', startAt: localDtStr(new Date(s.start)) }),
+    chg: dpChangeFor(s, ctx.changes),
+    histKey: historyKeyForShift(s, ctx.hist),
+    hist: ctx.hist,
+  };
+}
+function dpShiftActionsHtml(i) {
+  return `${historyCountHtml(i.histKey, i.hist)}
+    ${i.saved
+      ? (i.savedChange
+        ? `<button type="button" class="btn-primary" data-pc-apply="${escHtml(i.saved.id)}">Übernehmen</button><button type="button" class="btn-secondary btn-dp-open">Öffnen</button>`
+        : '<button type="button" class="btn-secondary btn-dp-open">✓ Gespeichert</button>')
+      : '<button type="button" class="btn-primary btn-dp-import">Übernehmen</button>'}
+    ${i.chain ? `<button type="button" class="btn-secondary btn-dp-chain">🔗 Zusammenfassen (${i.chain.length})</button>` : ''}`;
+}
+function wireDpShiftActions(el, i) {
+  const imp = el.querySelector('.btn-dp-import');
+  if (imp) imp.addEventListener('click', () => importShiftToService(i.s));
+  const chb = el.querySelector('.btn-dp-chain');
+  if (chb) chb.addEventListener('click', () => importShiftChain(i.chain));
+  const open = el.querySelector('.btn-dp-open');
+  if (open) open.addEventListener('click', () => { selectedServiceId = i.saved.id; switchTab('dienste'); });
+}
+
 function renderDpShifts(shifts, container) {
   updateDpInboxBadge();
+  const detail = document.getElementById('dp-detail');
+  const split = container.closest('.dp-split');
   shifts = (shifts || []).filter((x) => x && x.start && x.end).sort((a, b) => new Date(a.start) - new Date(b.start));
   if (!shifts.length) {
     container.innerHTML = '<div class="empty-hint">Keine Dienste im Kalender gefunden.</div>';
+    if (split) split.classList.remove('has-detail');
     return;
   }
   const groups = new Map();
@@ -11670,62 +11714,125 @@ function renderDpShifts(shifts, container) {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(s);
   }
-  const changes = recentDpChanges();
-  const hist = readDpHistory();
   // aneinander anschließende, noch nicht übernommene Einträge → „Zusammen übernehmen“ am ersten Teil
   const chainStart = new Map();
   dpShiftChains(shifts.filter((x) => !findSavedServiceForShift(x))).forEach((c) => chainStart.set(c[0], c));
+  const ctx = { changes: recentDpChanges(), hist: readDpHistory(), chainStart };
+  const wide = dpWide() && !!detail;
+  if (split) split.classList.toggle('has-detail', wide);
+  const infos = new Map();
+  if (wide && (!dpSelKey || !shifts.some((x) => dpShiftKey(x) === dpSelKey))) {
+    const now = Date.now();
+    dpSelKey = dpShiftKey(shifts.find((x) => +new Date(x.end) > now) || shifts[shifts.length - 1]);
+  }
   container.innerHTML = '';
-  updateDpInboxBadge();
   for (const dayShifts of groups.values()) {
     const group = document.createElement('div');
     group.className = 'dp-day-group';
     group.innerHTML = `<h3 class="dp-day-heading">${escHtml(dpFormatDayHeading(dayShifts[0].start))}</h3>`;
     for (const s of dayShifts) {
-      const saved = findSavedServiceForShift(s);
-      const savedChange = saved ? pendingPlanChange(saved) : null;
-      const savedPlan = saved ? planShiftForService(saved) : null;
-      const partOf = savedPlan && savedPlan.parts ? `Teil von ${dpFormatTime(savedPlan.start)}–${dpFormatTime(savedPlan.end)} im Tagebuch` : '';
-      const chain = !saved && chainStart.get(s);
-      const dpLink = (saved && dienstplanUrl(saved)) || dienstplanUrl({ location: s.location || '', startAt: localDtStr(new Date(s.start)) });
-      const chg = dpChangeFor(s, changes);
-      const histKey = historyKeyForShift(s, hist);
+      const i = dpShiftInfo(s, ctx);
+      infos.set(dpShiftKey(s), i);
       const card = document.createElement('div');
-      card.className = 'dp-shift-card' + (saved ? ' is-saved' : '') + (dpLink ? ' has-dplink' : '');
+      card.className = 'dp-shift-card' + (i.saved ? ' is-saved' : '') + (i.dpLink ? ' has-dplink' : '') + (wide && dpShiftKey(s) === dpSelKey ? ' is-sel' : '');
+      card.dataset.dpKey = dpShiftKey(s);
+      const tdpWarn = (() => { const h = portalPlanFor(new Date(s.start), s.location); return h && h.plan.rows.some((r) => r.self && tdpNoDriver(r)); })();
       card.innerHTML = `
         <div class="dp-shift-top">
           ${shiftCodeHtml(new Date(s.start), 'is-small')}
-          ${chg ? `<span class="dp-chg-badge is-${chg.type}">${chg.type === 'added' ? 'Neu' : 'Geändert'}</span>` : ''}
+          ${i.chg ? `<span class="dp-chg-badge is-${i.chg.type}">${i.chg.type === 'added' ? 'Neu' : 'Geändert'}</span>` : ''}
           <span class="dp-shift-time">${escHtml(dpFormatTime(s.start))} – ${escHtml(dpFormatTime(s.end))}</span>
           <span class="dp-shift-dur">${escHtml(dpDuration(s.start, s.end))}</span>
         </div>
         <div class="dp-shift-summary">${escHtml(s.summary || '—')}</div>
         ${s.location ? `<div class="dp-shift-meta">📍 ${escHtml(s.location)}</div>` : ''}
+        ${wide ? `<div class="dp-shift-flags">${i.saved ? '<span class="dp-flag is-ok">✓ im Tagebuch</span>' : ''}${i.savedChange ? '<span class="dp-flag is-warn">⚠︎ weicht ab</span>' : ''}${tdpWarn ? '<span class="dp-flag is-crit">⚠ Fahrer:in fehlt</span>' : ''}</div>` : `
         ${dpCrewHtml(s)}
         ${portalPlanChipHtml(portalPlanFor(new Date(s.start), s.location), new Date(s.start), new Date(s.end))}
-        ${partOf ? `<div class="dp-shift-meta dp-part-hint">🔗 ${escHtml(partOf)}</div>` : ''}
-        ${savedChange ? `<div class="dp-shift-meta dp-pc-hint">⚠︎ Tagebuch weicht ab: ${escHtml(savedChange.diff.map((d) => d.label).join(', '))}</div>` : ''}
-        <div class="dp-shift-actions">
-          ${historyCountHtml(histKey, hist)}
-          ${saved
-            ? (savedChange
-              ? `<button type="button" class="btn-primary" data-pc-apply="${escHtml(saved.id)}">Übernehmen</button><button type="button" class="btn-secondary btn-dp-open">Öffnen</button>`
-              : '<button type="button" class="btn-secondary btn-dp-open">✓ Gespeichert</button>')
-            : '<button type="button" class="btn-primary btn-dp-import">Übernehmen</button>'}
-          ${chain ? `<button type="button" class="btn-secondary btn-dp-chain">🔗 Zusammenfassen (${chain.length})</button>` : ''}
-        </div>
-        ${dpLink ? `<a ${dpLinkAttrs(dpLink)} class="dp-icon-link" title="Tagesdienstplan öffnen" aria-label="Tagesdienstplan öffnen">${ICON_CAL}</a>` : ''}`;
-      const imp = card.querySelector('.btn-dp-import');
-      if (imp) imp.addEventListener('click', () => importShiftToService(s));
-      const chb = card.querySelector('.btn-dp-chain');
-      if (chb) chb.addEventListener('click', () => importShiftChain(chain));
-      const open = card.querySelector('.btn-dp-open');
-      if (open) open.addEventListener('click', () => { selectedServiceId = saved.id; switchTab('dienste'); });
+        ${i.partOf ? `<div class="dp-shift-meta dp-part-hint">🔗 ${escHtml(i.partOf)}</div>` : ''}
+        ${i.savedChange ? `<div class="dp-shift-meta dp-pc-hint">⚠︎ Tagebuch weicht ab: ${escHtml(i.savedChange.diff.map((d) => d.label).join(', '))}</div>` : ''}
+        <div class="dp-shift-actions">${dpShiftActionsHtml(i)}</div>
+        ${i.dpLink ? `<a ${dpLinkAttrs(i.dpLink)} class="dp-icon-link" title="Tagesdienstplan öffnen" aria-label="Tagesdienstplan öffnen">${ICON_CAL}</a>` : ''}`}`;
+      if (wide) {
+        card.tabIndex = 0;
+        card.setAttribute('role', 'button');
+        card.addEventListener('click', () => dpSelect(dpShiftKey(s)));
+      } else wireDpShiftActions(card, i);
       group.appendChild(card);
     }
     container.appendChild(group);
   }
+  dpRenderState = { infos, container };
+  if (wide) renderDpDetail();
 }
+let dpRenderState = null;
+function dpSelect(key) {
+  dpSelKey = key;
+  if (!dpRenderState) return;
+  dpRenderState.container.querySelectorAll('.dp-shift-card').forEach((c) => c.classList.toggle('is-sel', c.dataset.dpKey === key));
+  const sel = dpRenderState.container.querySelector('.dp-shift-card.is-sel');
+  if (sel) { sel.scrollIntoView({ block: 'nearest' }); if (document.activeElement && document.activeElement.closest && document.activeElement.closest('#dienstplan-container')) sel.focus({ preventScroll: true }); }
+  renderDpDetail();
+}
+/** Rechte Seite: alles zum gewählten Eintrag – Besatzung, Tagesdienstplan samt Verlauf, Aktionen. */
+function renderDpDetail() {
+  const el = document.getElementById('dp-detail');
+  const i = el && dpRenderState && dpRenderState.infos.get(dpSelKey);
+  if (!el) return;
+  if (!i) { el.innerHTML = '<div class="dp-detail-empty">Einen Dienst auswählen</div>'; return; }
+  const { s } = i, a = new Date(s.start), b = new Date(s.end);
+  const hit = portalPlanFor(a, s.location);
+  const t = i.saved ? svcTdpData(i.saved) : null;
+  const plan = t ? t.d : hit ? hit.plan : null;
+  const log = t ? t.log : hit && Array.isArray(hit.plan.log) ? hit.plan.log : [];
+  const noDrv = plan ? plan.rows.filter((r) => r.self && tdpNoDriver(r)) : [];
+  const day = a.toLocaleDateString('de-AT', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
+  el.innerHTML = `
+    <div class="dpd-head">
+      ${shiftCodeHtml(a)}
+      <div class="dpd-head-t">
+        <h2>${escHtml(s.summary || 'Dienst')}</h2>
+        <span>${escHtml(day)} · ${escHtml(dpFormatTime(s.start))}–${escHtml(dpFormatTime(s.end))} · ${escHtml(dpDuration(s.start, s.end))}</span>
+      </div>
+      ${i.chg ? `<span class="dp-chg-badge is-${i.chg.type}">${i.chg.type === 'added' ? 'Neu' : 'Geändert'}</span>` : ''}
+    </div>
+    <div class="dpd-actions">
+      ${dpShiftActionsHtml(i)}
+      ${i.dpLink ? `<a ${dpLinkAttrs(i.dpLink)} class="btn-secondary dpd-link">${ICON_CAL}<span>Dienstplan</span></a>` : ''}
+    </div>
+    ${i.savedChange ? `<div class="dpd-note is-warn">⚠︎ Tagebuch weicht ab: ${escHtml(i.savedChange.diff.map((d) => d.label).join(', '))}</div>` : ''}
+    ${i.partOf ? `<div class="dpd-note">🔗 ${escHtml(i.partOf)}</div>` : ''}
+    <div class="dpd-sec">
+      <h3>Dienst</h3>
+      ${s.location ? `<div class="dp-shift-meta">📍 ${escHtml(s.location)}</div>` : ''}
+      ${dpCrewHtml(s) || '<div class="dp-shift-meta">Keine Besatzung im Dienstplan.</div>'}
+    </div>
+    <div class="dpd-sec">
+      <h3>Tagesdienstplan${plan ? ` <small>${escHtml(plan.station || '')} · Stand ${escHtml(tdpStandText(plan.at))}</small>` : ''}</h3>
+      ${plan ? `
+        ${noDrv.length ? `<p class="pi-msg is-warn">⚠ Auf deinem Fahrzeug ${escHtml(noDrv.map(tdpLabel).join(', '))} ist noch kein:e Fahrer:in eingeteilt.</p>` : ''}
+        <div class="svt-cols">
+          <div class="svt-plan"><ul class="pi-list">${plan.rows.map((r) => tdpRowHtml(r, { link: true })).join('')}</ul></div>
+          ${log.length ? `<div class="svt-log">${tdpLogHtml(log)}</div>` : ''}
+        </div>`
+        : `<p class="dp-shift-meta">Für diesen Tag ist noch kein Tagesdienstplan gespeichert.${i.dpLink ? ' Über „Dienstplan“ im Portal öffnen und mit dem Lesezeichen übernehmen.' : ''}</p>`}
+    </div>`;
+  wireDpShiftActions(el, i);
+  el.scrollTop = 0;
+}
+// Pfeiltasten wechseln den Dienst (nur Desktop-Ansicht)
+document.addEventListener('keydown', (e) => {
+  if (activeTab !== 'dienstplan' || !dpWide() || !dpRenderState || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
+  if (document.activeElement && document.activeElement.matches('input, textarea, select') || [...document.querySelectorAll('.dialog-overlay')].some((o) => o.offsetParent || getComputedStyle(o).display !== 'none')) return;
+  const keys = [...dpRenderState.infos.keys()];
+  const k = keys[keys.indexOf(dpSelKey) + (e.key === 'ArrowDown' ? 1 : -1)];
+  if (k) { e.preventDefault(); dpSelect(k); }
+});
+// Fenster breiter/schmaler gezogen → Ansicht umbauen
+window.matchMedia('(min-width: 900px)').addEventListener('change', () => {
+  const c = readIcsCache(), box = document.getElementById('dienstplan-container');
+  if (activeTab === 'dienstplan' && c && box && dpConfigured()) renderDpShifts(c.shifts, box);
+});
 
 /** Besatzung (+ Zusatzinfo) einer Dienstplan-Karte; Personen mit „·“ getrennt,
  *  damit „Name, BSc“ als eine Person erkennbar bleibt. */
