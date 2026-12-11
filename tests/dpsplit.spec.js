@@ -112,3 +112,33 @@ test('Dienstplan-Ansicht: Mein Verlauf vor dem Tagesdienstplan-Verlauf', async (
   await expect(log.locator('.cp-sub').first()).toContainText('Mein Dienstplan-Verlauf');
   noErrors(errors);
 });
+
+test('Dienstplan: vergangene Dienste mit Verlauf im aufklappbaren Bereich', async ({ page, isMobile }) => {
+  const errors = await openApp(page);
+  await withPlan(page);
+  await page.evaluate(() => {
+    const d = new Date(); d.setDate(d.getDate() - 3); d.setHours(6, 0, 0, 0);
+    const e = new Date(d); e.setHours(18);
+    // ICS-Verlauf zu einem Dienst, der nicht mehr im Kalender steht
+    lsSet(DP_HISTORY_KEY, JSON.stringify({ history: { old1: { uid: 'old1', entries: [{ at: +d - 864e5, type: 'changed', before: { s: +d - 36e5, e: +e, t: 'RTW Altdienst', l: 'Musterstadt' }, now: { s: +d, e: +e, t: 'RTW Altdienst', l: 'Musterstadt' } }], last: { s: +d, e: +e, t: 'RTW Altdienst', l: 'Musterstadt' } } } }));
+    // Tagesdienstplan mit Änderungsverlauf vor einer Woche
+    const w = new Date(); w.setDate(w.getDate() - 7);
+    const day = localDateStr(w);
+    const row = (o) => ({ g: 'Rettungsdienst', u: 'RTW 5,5t', nr: '1643', s: '06:00', e: '18:00', crew: [], open: [], self: '', loc: [], note: '', ...o });
+    recordPortalPlan(cleanTdpDay({ etb: 'tdp', station: 'Musterstadt', date: day, title: 'x', at: Date.now() - 9e6, rows: [row({ crew: ['Muster Max'], self: 'Muster Max' })] }));
+    recordPortalPlan(cleanTdpDay({ etb: 'tdp', station: 'Musterstadt', date: day, title: 'x', at: Date.now() - 8e6, rows: [row({ crew: ['Muster Max', 'Demo Dora'], self: 'Muster Max' })] }));
+    renderDpShifts(readIcsCache().shifts, document.getElementById('dienstplan-container'));
+  });
+  const past = page.locator('details.dp-past');
+  await expect(past.locator('summary')).toContainText('Vergangene Dienste');
+  await expect(past.locator('summary em')).toHaveText('2');
+  await expect(past.locator('.dp-shift-card').first()).toBeHidden();
+  await past.locator('summary').click();
+  await expect(past.locator('.dp-shift-summary')).toHaveText(['RTW Altdienst', 'RTW 1643']);
+  if (!isMobile) {
+    await past.locator('.dp-shift-card').nth(1).click();
+    await expect(page.locator('#dp-detail h2')).toHaveText('RTW 1643');
+    await expect(page.locator('#dp-detail .pd-stand')).toHaveCount(1);
+  }
+  noErrors(errors);
+});

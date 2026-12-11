@@ -5386,3 +5386,18 @@ a.press-view.media-link .press-st { flex: 1; min-width: 0; }
 .my-hist { margin-bottom: 10px; }
 .my-hist .cp-sub { color: var(--accent); }
 @media (max-width: 520px) { .tdp-filter .tdp-q { flex-basis: 100%; } .tdp-filter .tdp-frow select { flex-basis: calc(33% - 6px); font-size: 14px; padding: 7px 6px; } }
+
+/* ── Dienstplan: vergangene Dienste (aufklappbar) ── */
+.dp-past { margin: 8px 0 20px; }
+.dp-past > summary {
+  list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px;
+  padding: 10px 14px; border-radius: var(--radius-lg); background: var(--card); box-shadow: var(--shadow-card);
+  font-size: 15px; font-weight: 600; color: var(--text);
+}
+.dp-past > summary::-webkit-details-marker { display: none; }
+.dp-past > summary::before { content: '›'; font-size: 20px; line-height: 1; color: var(--text3); transition: transform .15s; }
+.dp-past[open] > summary::before { transform: rotate(90deg); }
+.dp-past > summary em { margin-left: auto; font-style: normal; font-weight: 500; color: var(--text2); }
+.dp-past-body { margin-top: 14px; }
+.dp-past .dp-shift-card { opacity: .85; border-left-color: var(--text3); }
+.dp-past .dp-shift-card.is-sel { opacity: 1; }
