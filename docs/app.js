@@ -6575,7 +6575,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 230;
+const APP_VERSION = 231;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   zugang: 'Anmeldung & Worker',
@@ -12303,6 +12303,12 @@ function tdpRowTimes(date, r) {
   return { a, b, startAt: localDtStr(a), endAt: localDtStr(b) };
 }
 const PORTAL_VEHFMT_KEY = 'etb_portal_vehfmt', PORTAL_KEEP_KEY = 'etb_portal_keep';
+/** Verknüpfung aus dem Tagesdienstplan: so, wie das Fahrzeug im Tagebuch heißt („RTW 1637“, sonst „1637“). */
+function tdpVehicleLinkName(r) {
+  const full = tdpVehicleName(r, 'full');
+  const known = allVehicleNames();
+  return known.find((v) => sameName(v, full)) || known.find((v) => sameName(v, String(r.nr))) || full;
+}
 /** Fahrzeugtyp ohne Tonnage: „RTW 5,5t“ → „RTW“. */
 const vehNoTons = (x) => String(x || '').replace(/\s*\d+(?:[,.]\d+)?\s*t\b/gi, '').replace(/\s+/g, ' ').trim();
 /** Name im Tagebuch: „RTW 1643“ (Typ ohne Tonnage + Funknummer) oder nur die Nummer. */
@@ -12352,7 +12358,7 @@ function tdpWarnHtml(r) {
 }
 function tdpRowHtml(r, { link = false } = {}) {
   return `<li class="pi-row${r.self ? ' is-self' : ''}${(r.crew || []).length ? '' : ' is-empty'}">
-      <span class="pi-unit"><b>${escHtml(r.u)}</b>${r.nr ? (link ? ` <span class="crew-link" role="button" data-vehicle="${escHtml(r.nr)}">${escHtml(r.nr)}</span>` : ` <span>${escHtml(r.nr)}</span>`) : ''}</span>
+      <span class="pi-unit"><b>${escHtml(r.u)}</b>${r.nr ? (link ? ` <span class="crew-link" role="button" data-vehicle="${escHtml(tdpVehicleLinkName(r))}">${escHtml(r.nr)}</span>` : ` <span>${escHtml(r.nr)}</span>`) : ''}</span>
       <span class="pi-time">${escHtml(r.s)}–${escHtml(r.e)}</span>
       <span class="pi-crew">${tdpCrewHtml(r, { link })}</span>
       ${r.note || (r.loc || []).length ? `<small>${escHtml([(r.loc || []).join(' · '), r.note].filter(Boolean).join(' · '))}</small>` : ''}</li>`;

@@ -95,3 +95,13 @@ test('Fahrzeugname aus dem Tagesdienstplan: Typ ohne Tonnage + Funknummer', asyn
   expect(r).toEqual(['RTW 1643', 'RTW 1638', 'AMB', '1643', 'RTW 1679']);
   noErrors(errors);
 });
+
+test('Tagesdienstplan verknüpft das Fahrzeug wie im Tagebuch benannt', async ({ page }) => {
+  const errors = await openApp(page);
+  const r = await page.evaluate(() => {
+    state.services.push({ id: 'sv', startAt: '2026-12-02T07:00', endAt: '2026-12-02T19:00', vehicle: 'RTW 1637', incidents: [] });
+    return [tdpVehicleLinkName({ u: 'RTW', nr: '1637' }), tdpVehicleLinkName({ u: 'RTW 5,5t', nr: '1637' }), tdpVehicleLinkName({ u: 'RTW', nr: '1999' })];
+  });
+  expect(r).toEqual(['RTW 1637', 'RTW 1637', 'RTW 1999']);
+  noErrors(errors);
+});
