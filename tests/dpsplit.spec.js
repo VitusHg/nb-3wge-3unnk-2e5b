@@ -85,6 +85,12 @@ test('Tagesdienstplan: Suche und Filter; eigener Dienstplan-Verlauf steht über 
   await expect(ov.locator('.tdp-n')).toHaveText('1 von 4');
   await ov.locator('.tdp-reset').click();
   await expect(rows).toHaveCount(4);
+  // Person anklicken → Visitenkarte über dem Tagesdienstplan
+  await ov.locator('[data-colleague="Probe Paul"]').click();
+  await expect(page.getByText('Probe Paul').last()).toBeVisible();
+  const top = await page.evaluate(() => { const r = document.querySelector('[data-colleague="Probe Paul"]').getBoundingClientRect(); return document.elementFromPoint(r.x + 2, r.y + 2)?.closest('.ppv-ov') ? 'ppv' : 'other'; });
+  expect(top).toBe('other');
+  await page.keyboard.press('Escape');
   await page.waitForTimeout(300);
   await ov.locator('.pi-box').screenshot({ path: test.info().outputPath('tdp-filter.png') });
   noErrors(errors);

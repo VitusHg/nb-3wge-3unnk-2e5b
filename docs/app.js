@@ -6575,7 +6575,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 231;
+const APP_VERSION = 232;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   zugang: 'Anmeldung & Worker',
@@ -12763,7 +12763,7 @@ function openPortalImport(input) {
     : `<div class="cp-sub">Änderungen seit ${escHtml(sinceOf(M))} · ${M.rec.changes.length}</div>${tdpChangesHtml(M.rec.changes)}`;
   const mineCard = ({ r }) => { const c = r.crew.filter((n) => !sameName(n, r.self)); return `<div class="pi-mine">
       <div class="pi-mine-veh">${escHtml(r.u)} <b>${escHtml(r.nr || '')}</b> <span class="pi-mine-time">${escHtml(r.s)}–${escHtml(r.e)}</span>${tdpWarnHtml(r)}</div>
-      ${c.length ? `<div>mit ${escHtml(c.join(', '))}</div>` : ''}
+      ${c.length ? `<div>mit ${c.map((n) => `<span class="crew-link" role="button" data-colleague="${escHtml(n)}">${escHtml(n)}</span>`).join(', ')}</div>` : ''}
       ${r.note || r.loc.length ? `<small>${escHtml([r.loc.join(' · '), r.note].filter(Boolean).join(' · '))}</small>` : ''}</div>`; };
   const groupHtml = (M, di) => (g, gi) => `<section class="pi-group">
       <div class="cp-sub">${g.rows.length > 1 ? `${g.rows.length} Teile → ` : ''}Dein Dienst im Tagebuch · ${escHtml(g.svc.vehicle || 'Dienst')} ${escHtml(M.tm(g.svc.startAt))}–${escHtml(M.tm(g.svc.endAt))}</div>
@@ -12775,7 +12775,7 @@ function openPortalImport(input) {
       ${mineCard(m)}
       ${m.t ? `<label class="pi-chg"><input type="checkbox" data-new="${di}-${ni}"${M.newOn[ni] ? ' checked' : ''}><span><b>Jetzt schon im Tagebuch anlegen</b> ${escHtml(m.r.s)}–${escHtml(m.r.e)}</span></label>` : ''}
     </section>`;
-  const rowHtml = (r) => tdpRowHtml(r);
+  const rowHtml = (r) => tdpRowHtml(r, { link: true });
   const dayBody = (M, di) => `${changesHtml(M)}
       ${!M.mineRows.length ? '<p class="pi-msg">Du bist an diesem Tag in diesem Tagesdienstplan nicht eingeteilt.</p>' : ''}
       ${M.groups.map(groupHtml(M, di)).join('')}
@@ -12911,7 +12911,7 @@ function openPortalPlanView(key) {
     <div class="lp-head"><span class="lp-ic">📋</span><div class="lp-head-t"><h3>${escHtml(v.station || 'Tagesdienstplan')}</h3><span>${escHtml(d ? d.toLocaleDateString('de-AT', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' }) : v.date)} · Stand ${escHtml(at.toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit' }))} ${escHtml(formatTimeHM(at))}</span></div><button class="dialog-close lp-x" aria-label="Schließen">✕</button></div>
     <div class="dialog-body lp-body">
       ${v.rows.some((r) => r.self) ? '' : '<p class="pi-msg">Du bist in diesem Stand nicht eingeteilt.</p>'}
-      ${tdpListHtml(v.rows)}
+      ${tdpListHtml(v.rows, { link: true })}
       ${tdpLogHtml(log)}
       <p class="cp-line">${svc ? 'Dieser Tag ist auch im Tagebuch – dort erscheint der Stand beim Dienst.' : 'Noch kein Dienst im Tagebuch. Wenn du den Dienst später übernimmst, ist dieser Stand samt Änderungen automatisch dabei.'}</p>
       <div class="ms-actions">
