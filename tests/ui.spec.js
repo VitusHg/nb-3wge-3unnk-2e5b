@@ -3,7 +3,7 @@ const { test, expect } = require('@playwright/test');
 const { openApp, noErrors } = require('./helpers');
 
 const SETTINGS_PAGES = ['profil', 'darstellung', 'dienstplan', 'bedienung', 'startseite', 'orte', 'fahrzeuge', 'stichwoerter',
-  'dienststellen', 'portal', 'dateien', 'benachrichtigungen', 'daten', 'speicher', 'konto', 'ueber'];
+  'dienststellen', 'portal', 'dateien', 'benachrichtigungen', 'daten', 'speicher', 'konto', 'zugang', 'ueber'];
 
 test('Highlights: Stern-Markierungen und Einsätze mit Medien', async ({ page }) => {
   const errors = await openApp(page);
@@ -163,5 +163,27 @@ test('Briefkasten: Geister-Einträge (schon abgeholt) verschwinden aus dem Postf
     return { before, after, again: boxPending };
   });
   expect(r).toEqual({ before: 1, after: 0, again: 0 });
+  noErrors(errors);
+});
+
+test('Anmeldung & Worker: Konto-Login und Dienstplan-Schlüssel an einer Stelle', async ({ page }) => {
+  const errors = await openApp(page);
+  await page.evaluate(() => switchTab('einstellungen'));
+  // Übersicht: erste Gruppe „Anmeldung & Worker“
+  await expect(page.locator('#settings-container [data-push="zugang"]')).toContainText('Konto: nicht angemeldet');
+  await page.locator('#settings-container [data-push="zugang"]').click();
+  const sub = page.locator('#settings-sub');
+  await expect(sub.locator('#sy-url')).toBeVisible();
+  await expect(sub.locator('#dp-worker-url')).toBeVisible();
+  await expect(sub.locator('#dp-worker-token')).toBeVisible();
+  // Dienstplan- und Sync-Seite haben keine eigenen Eingabefelder mehr
+  for (const pg of ['dienstplan', 'konto']) {
+    await page.waitForTimeout(700); // Mobil: Seitenwechsel-Animation abwarten
+    await page.evaluate((p) => openSettingsPage(p), pg);
+    await expect(sub.locator('#dp-worker-token, #sy-pw')).toHaveCount(0);
+    await expect(sub.locator('#btn-dp-zugang, #sy-to-zugang')).toHaveCount(1);
+  }
+  await sub.locator('#btn-dp-zugang, #sy-to-zugang').click();
+  await expect(sub.locator('#dp-worker-token')).toBeVisible();
   noErrors(errors);
 });

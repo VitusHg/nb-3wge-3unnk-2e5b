@@ -6575,9 +6575,10 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 227;
+const APP_VERSION = 228;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
+  zugang: 'Anmeldung & Worker',
   profil: 'Profil',
   darstellung: 'Darstellung',
   dienstplan: 'Dienstplan',
@@ -6590,9 +6591,9 @@ const SETTINGS_PAGES = {
   portal: 'Portal-Import',
   dateien: 'Formulare & Dateien',
   benachrichtigungen: 'Benachrichtigungen',
-  daten: 'Sicherung',
-  speicher: 'Speicher',
-  konto: 'Konto & Sync',
+  daten: 'Sicherung & Speicher',
+  speicher: 'Sicherung & Speicher', // früher eigene Seite – jetzt Teil von „Sicherung & Speicher“
+  konto: 'Sync & Cloud',
   ueber: 'Über',
 };
 let settingsSub = null;
@@ -6617,6 +6618,7 @@ const SET_ICONS = {
   check: '<svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
   building: '<svg viewBox="0 0 24 24"><rect x="5" y="3.5" width="14" height="17" rx="1.5"/><path d="M9 7.5h2M13 7.5h2M9 11h2M13 11h2M9 14.5h2M13 14.5h2M10.5 20.5v-3h3v3"/></svg>',
   chev: '<svg viewBox="0 0 10 16"><path d="m2 2 6 6-6 6"/></svg>',
+  key: '<svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 8.7-8.7M16.5 6.5l2.5 2.5M14 9l2 2"/></svg>',
 };
 
 function themeLabel(t) {
@@ -6668,39 +6670,43 @@ function renderSettings() {
     <div class="set-group">
       <button type="button" class="set-row set-profile" data-push="profil" data-kw="name profil anzeigename">
         <span class="set-avatar">${escHtml(initials)}</span>
-        <span class="set-row-text"><span class="set-row-title set-profile-name">${escHtml(name || 'Name festlegen')}</span><span class="set-row-sub">Profil · Konto &amp; Sync: ${synced}</span></span>
+        <span class="set-row-text"><span class="set-row-title set-profile-name">${escHtml(name || 'Name festlegen')}</span><span class="set-row-sub">Profil</span></span>
         <span class="set-row-chev">${SET_ICONS.chev}</span>
       </button>
     </div>
 
-    <div class="set-group-header">Ansicht</div>
+    <div class="set-group-header">Verbindung</div>
+    <div class="set-group">
+      ${setRow({ icon: 'key', color: 'yellow', title: 'Anmeldung &amp; Worker', sub: zugangSummary(), push: 'zugang', kw: 'anmelden login passwort benutzer worker adresse zugangsschlüssel access token zwei-faktor 2fa authenticator geräte abmelden konto registrieren' })}
+    </div>
+
+    <div class="set-group-header">Allgemein</div>
     <div class="set-group">
       ${setRow({ icon: 'brush', color: 'indigo', title: 'Darstellung', value: themeLabel(currentTheme()) + (liteOn() ? ' · Leicht' : ''), push: 'darstellung', kw: 'design hell dunkel theme leicht-modus statistik farbe präsentation vorführen ausblenden' })}
       ${setRow({ icon: 'home', color: 'orange', title: 'Startseite', value: `${homeLayout().filter((m) => m.on).length} Module`, push: 'startseite', kw: 'module reihenfolge wetter stories' })}
       ${setRow({ icon: 'hand', color: 'teal', title: 'Bedienung', value: launch, push: 'bedienung', kw: 'beim öffnen start links safari kurzbefehle verknüpfung' })}
+      ${setRow({ icon: 'bell', color: 'red', title: 'Benachrichtigungen', value: quickPushEnabled() ? 'An' : 'Aus', push: 'benachrichtigungen', kw: 'mitteilungen push neuer einsatz änderungen' })}
     </div>
 
     <div class="set-group-header">Dienstplan</div>
     <div class="set-group">
-      ${setRow({ icon: 'calendar', color: 'red', title: 'Dienstplan', value: icsUrl ? 'Verbunden' : 'Aus', push: 'dienstplan', kw: 'worker verbindung zugangsschlüssel kalender abo' })}
+      ${setRow({ icon: 'calendar', color: 'red', title: 'Dienstplan', value: icsUrl ? 'Verbunden' : 'Aus', push: 'dienstplan', kw: 'dienstplan kalender status alte url' })}
       ${setRow({ icon: 'building', color: 'blue', title: 'Dienststellen', value: abtRowValue(), push: 'dienststellen', kw: 'abteilung standort id wache' })}
       ${setRow({ icon: 'inbox', color: 'orange', title: 'Portal-Import', sub: 'Briefkasten, Userscript, Lesezeichen', push: 'portal', kw: 'tagesdienstplan briefkasten userscript lesezeichen kopplung einfügen' })}
-      ${setRow({ icon: 'bell', color: 'red', title: 'Benachrichtigungen', value: quickPushEnabled() ? 'An' : 'Aus', push: 'benachrichtigungen', kw: 'mitteilungen push neuer einsatz änderungen' })}
     </div>
 
-    <div class="set-group-header">Listen für Einsätze</div>
+    <div class="set-group-header">Einsätze</div>
     <div class="set-group">
       ${setRow({ icon: 'car', color: 'orange', title: 'Fahrzeuge &amp; Icons', value: `${cats.length} · ${vehicles.size}`, push: 'fahrzeuge', kw: 'fahrzeug icon grafik kategorie rtw ktw' })}
       ${setRow({ icon: 'siren', color: 'green', title: 'Stichwörter &amp; PZC', value: `${(state.alarmCodes || []).length} · ${(state.pzcCodes || []).length}`, push: 'stichwoerter', kw: 'alarmcode stichwort pzc diagnose blaulicht' })}
       ${PRAES ? '' : setRow({ icon: 'pin', color: 'teal', title: 'Orte &amp; Ziele', value: String((state.places || []).length), push: 'orte', kw: 'favoriten adresse karte krankenhaus ziel start' })}
+      ${setRow({ icon: 'file', color: 'gray', title: 'Formulare &amp; Dateien', push: 'dateien', kw: 'vorlagen kostenersatz dokumente upload' })}
     </div>
 
-    <div class="set-group-header">Daten &amp; Konto</div>
+    <div class="set-group-header">Daten</div>
     <div class="set-group">
-      ${setRow({ icon: 'cloud', color: 'teal', title: 'Konto &amp; Sync', value: synced, push: 'konto', kw: 'anmelden passwort synchronisieren server worker geräte' })}
-      ${setRow({ icon: 'archive', color: 'blue', title: 'Sicherung', value: lastBackupAt() ? new Date(lastBackupAt()).toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit' }) : 'nie', push: 'daten', kw: 'backup export import ics kalender zurücksetzen löschen' })}
-      ${setRow({ icon: 'file', color: 'gray', title: 'Formulare &amp; Dateien', push: 'dateien', kw: 'vorlagen kostenersatz dokumente upload' })}
-      ${setRow({ icon: 'disk', color: 'pink', title: 'Speicher', value: iconsOfflineEnabled() ? '' : 'Grafiken ausgelagert', push: 'speicher', kw: 'belegung platz offline grafiken' })}
+      ${setRow({ icon: 'cloud', color: 'teal', title: 'Sync &amp; Cloud', value: synced, push: 'konto', kw: 'synchronisieren kalender abo fotos speicher r2 frühere stände gerätename' })}
+      ${setRow({ icon: 'archive', color: 'blue', title: 'Sicherung &amp; Speicher', value: lastBackupAt() ? new Date(lastBackupAt()).toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit' }) : 'nie', push: 'daten', kw: 'backup export import ics kalender zurücksetzen löschen belegung platz offline grafiken speicher' })}
     </div>
 
     <div class="set-group">
@@ -6792,6 +6798,7 @@ function markSettingsActive() {
 window.matchMedia('(min-width: 900px)').addEventListener('change', () => { if (activeTab === 'einstellungen') { renderSettings(); updateNavBar(); } });
 
 function openSettingsPage(page) {
+  if (page === 'speicher') page = 'daten';
   if (!SETTINGS_PAGES[page] || (navAnimating && !settingsWide())) return;
   const root = document.getElementById('settings-root');
   settingsSub = page;
@@ -6876,8 +6883,9 @@ function renderSettingsPage() {
     startseite: settingsPageStartseite,
     orte: settingsPageOrte,
     benachrichtigungen: settingsPageBenachrichtigungen,
-    speicher: settingsPageSpeicher,
+    speicher: settingsPageDaten,
     konto: settingsPageKonto,
+    zugang: settingsPageZugang,
     dienstplan: settingsPageDienstplan,
     portal: settingsPagePortal,
     dateien: settingsPageDateien,
@@ -7326,22 +7334,11 @@ function settingsPageDienstplan(el, title) {
     : 'Noch nicht geladen.';
   const minLen = (window.RKDienstplan && window.RKDienstplan.MIN_TOKEN_LENGTH) || 32;
   el.innerHTML = `${title}
-
-    <div class="set-group-header">Verbindung</div>
+    <div class="set-group-header">Status</div>
     <div class="set-group">
-      <div class="set-form">
-        <label for="dp-worker-url">Worker-Adresse</label>
-        <input type="url" id="dp-worker-url" value="${escHtml(cfg.url)}" placeholder="https://….workers.dev" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false">
-      </div>
-      <div class="set-form">
-        <label for="dp-worker-token">Zugangsschlüssel</label>
-        <input type="password" id="dp-worker-token" value="${escHtml(cfg.token)}" placeholder="ACCESS_TOKEN (mind. ${minLen} Zeichen)" autocapitalize="off" autocomplete="off" spellcheck="false">
-      </div>
-      <button type="button" class="set-row set-action" id="btn-dp-save"><span class="set-row-text set-row-title" style="font-weight:600">Speichern &amp; laden</span></button>
-      <button type="button" class="set-row set-action" id="btn-dp-gen"><span class="set-row-text set-row-title">Neuen Schlüssel erzeugen</span></button>
-      ${dpConfigured() ? '<button type="button" class="set-row set-destructive" id="btn-dp-remove"><span class="set-row-text set-row-title">Verbindung entfernen</span></button>' : ''}
+      <div class="set-row"><span class="set-row-text"><span class="set-row-title">${dpConfigured() ? 'Verbunden' : 'Nicht verbunden'}</span><span class="set-row-sub">${escHtml(status)}</span></span></div>
+      ${setRow({ icon: 'key', color: 'yellow', title: dpConfigured() ? 'Zugang ändern' : 'Dienstplan verbinden', sub: 'Worker-Adresse und Zugangsschlüssel unter „Anmeldung &amp; Worker“', id: 'btn-dp-zugang' })}
     </div>
-    <p class="set-group-footer" id="ics-status">${escHtml(status)}</p>
 
     ${legacy ? `
     <div class="set-group-header">Alte Kalender-URL</div>
@@ -7358,7 +7355,47 @@ function settingsPageDienstplan(el, title) {
     </div>
     <p class="set-group-footer">Verknüpft die Dienststelle eines Dienstes mit der Dienstplan-ID – so öffnet „Tagesdienstplan“ direkt den richtigen Tag. Ob Links in Safari oder in der App aufgehen, stellst du unter <strong>Einstellungen → Bedienung</strong> ein.</p>`;
   el.querySelector('#btn-dp-open-abt').addEventListener('click', openAbteilungenPopup);
+  el.querySelector('#btn-dp-zugang').addEventListener('click', () => openSettingsPage('zugang'));
 
+  const cp = el.querySelector('#btn-dp-legacy-copy');
+  if (cp) cp.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(legacy); toast('Alte URL kopiert.', 'success'); }
+    catch (_) { const i = el.querySelector('#dp-legacy-url'); i.select(); toast('Bitte manuell kopieren.', 'info'); }
+  });
+  const dl = el.querySelector('#btn-dp-legacy-del');
+  if (dl) dl.addEventListener('click', () => {
+    if (!confirm('Alte Kalender-URL von diesem Gerät löschen?')) return;
+    lsSet(LEGACY_ICS_KEY, ''); renderSettingsPage();
+  });
+}
+
+/** Dienstplan-Zugang (Worker-Adresse + ACCESS_TOKEN) – Teil von „Anmeldung & Worker“. */
+function dpConnSection(el) {
+  const cfg = dpConfig();
+  const cache = readIcsCache();
+  const status = !dpConfigured() ? 'Nicht verbunden – der Dienstplan ist optional.'
+    : icsLastError && !cache ? 'Fehler: ' + icsLastError.message
+    : cache ? `${futureIcsShifts(cache.shifts, new Date()).length} kommende Dienste · Stand ${formatTimeHM(new Date(cache.at))}`
+    : 'Noch nicht geladen.';
+  const minLen = (window.RKDienstplan && window.RKDienstplan.MIN_TOKEN_LENGTH) || 32;
+  // Adresse vorbelegen: gleiche wie beim Konto (meist derselbe Worker)
+  if (!cfg.url && lsGet(SYNC_URL_KEY)) cfg.url = lsGet(SYNC_URL_KEY);
+  el.innerHTML = `    <div class="set-group-header">Dienstplan-Zugang</div>
+    <div class="set-group">
+      <div class="set-form">
+        <label for="dp-worker-url">Worker-Adresse</label>
+        <input type="url" id="dp-worker-url" value="${escHtml(cfg.url)}" placeholder="https://….workers.dev" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="set-form">
+        <label for="dp-worker-token">Zugangsschlüssel</label>
+        <input type="password" id="dp-worker-token" value="${escHtml(cfg.token)}" placeholder="ACCESS_TOKEN (mind. ${minLen} Zeichen)" autocapitalize="off" autocomplete="off" spellcheck="false">
+      </div>
+      <button type="button" class="set-row set-action" id="btn-dp-save"><span class="set-row-text set-row-title" style="font-weight:600">Speichern &amp; laden</span></button>
+      <button type="button" class="set-row set-action" id="btn-dp-gen"><span class="set-row-text set-row-title">Neuen Schlüssel erzeugen</span></button>
+      ${dpConfigured() ? '<button type="button" class="set-row set-destructive" id="btn-dp-remove"><span class="set-row-text set-row-title">Verbindung entfernen</span></button>' : ''}
+    </div>
+    <p class="set-group-footer" id="ics-status">${escHtml(status)}</p>
+    <p class="set-group-footer">Der Zugangsschlüssel (ACCESS_TOKEN des Workers) erlaubt Dienstplan, Bilder- und Artikelabruf. Er bleibt nur auf diesem Gerät und wird nicht synchronisiert – auf jedem Gerät einmal eintragen.</p>`;
   const urlEl = el.querySelector('#dp-worker-url');
   const tokEl = el.querySelector('#dp-worker-token');
   const saveBtn = el.querySelector('#btn-dp-save');
@@ -7385,7 +7422,7 @@ function settingsPageDienstplan(el, title) {
     } catch (err) {
       toast('Gespeichert, aber nicht erreichbar: ' + err.message, 'error', 6000);
     } finally {
-      if (settingsSub === 'dienstplan') renderSettingsPage();
+      if (settingsSub === 'dienstplan' || settingsSub === 'zugang') renderSettingsPage();
       renderSettings();
     }
   });
@@ -7405,16 +7442,6 @@ function settingsPageDienstplan(el, title) {
     invalidateIcsCache();
     toast('Verbindung entfernt.', 'success');
     renderSettingsPage(); renderSettings();
-  });
-  const cp = el.querySelector('#btn-dp-legacy-copy');
-  if (cp) cp.addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText(legacy); toast('Alte URL kopiert.', 'success'); }
-    catch (_) { const i = el.querySelector('#dp-legacy-url'); i.select(); toast('Bitte manuell kopieren.', 'info'); }
-  });
-  const dl = el.querySelector('#btn-dp-legacy-del');
-  if (dl) dl.addEventListener('click', () => {
-    if (!confirm('Alte Kalender-URL von diesem Gerät löschen?')) return;
-    lsSet(LEGACY_ICS_KEY, ''); renderSettingsPage();
   });
 }
 
@@ -7441,6 +7468,16 @@ function settingsPageDaten(el, title) {
     </div>
     <p class="set-group-footer">Du wählst aus, welche Bereiche gelöscht werden – z. B. nur Dienste oder nur Stichwortlisten.</p>
 
+    <div class="set-group-header">Speicher auf diesem Gerät</div>
+    <div class="set-group" id="about-storage"><div class="set-row"><span class="set-row-text set-row-title">Wird berechnet …</span></div></div>
+    <p class="set-group-footer" id="about-storage-foot"></p>
+    <div class="set-group">
+      <label class="set-row set-row-switch">
+        <span class="set-row-text"><span class="set-row-title">Fahrzeuggrafiken offline speichern</span><span class="set-row-sub">Aus: Grafiken werden jedes Mal aus dem Netz geladen und nicht auf dem Gerät abgelegt.</span></span>
+        <input type="checkbox" class="set-switch" id="about-icons-offline" ${iconsOfflineEnabled() ? 'checked' : ''}>
+      </label>
+    </div>
+
     <div class="set-group-header">Datenschutz</div>
     <div class="set-group"><div class="set-row"><span class="set-row-text set-row-sub">Keine Analyse- oder Tracking-Skripte.</span></div></div>
     <p class="set-group-footer">Deine Einträge liegen auf diesem Gerät. Mit Konto &amp; Sync zusätzlich Ende-zu-Ende verschlüsselt auf deinem eigenen Worker – lesen kann sie nur, wer dein Passwort kennt. Verbindungen nach außen gibt es nur für Funktionen, die du nutzt (Dienstplan, Sync, Karte/Route, Wetter, Fahrzeuggrafiken). Einsatzdaten sind sensibel: Gerät sperren, Sicherungen nicht weitergeben.</p>`;
@@ -7450,6 +7487,7 @@ function settingsPageDaten(el, title) {
   el.querySelector('#file-import').addEventListener('change', (e) => { if (e.target.files[0]) openImportDialog(e.target.files[0]); e.target.value = ''; });
   setupDropZone(el.querySelector('#settings-backup-group'), (file) => doImport(file));
   el.querySelector('#btn-open-reset').addEventListener('click', openResetDialog);
+  settingsStorageWire(el);
 }
 
 // — Bedienung —————————————————————————————————————————————————————————
@@ -7579,18 +7617,8 @@ function settingsPageOrte(el, title) {
 }
 
 // — Speicher ——————————————————————————————————————————————————————————
-function settingsPageSpeicher(el, title) {
-  el.innerHTML = `${title}
-    <div class="set-group-header">Speicher auf diesem Gerät</div>
-    <div class="set-group" id="about-storage"><div class="set-row"><span class="set-row-text set-row-title">Wird berechnet …</span></div></div>
-    <p class="set-group-footer" id="about-storage-foot"></p>
-    <div class="set-group">
-      <label class="set-row set-row-switch">
-        <span class="set-row-text"><span class="set-row-title">Fahrzeuggrafiken offline speichern</span><span class="set-row-sub">Aus: Grafiken werden jedes Mal aus dem Netz geladen und nicht auf dem Gerät abgelegt.</span></span>
-        <input type="checkbox" class="set-switch" id="about-icons-offline" ${iconsOfflineEnabled() ? 'checked' : ''}>
-      </label>
-    </div>
-    <p class="set-group-footer">Tipp: Unter „Sicherung“ regelmäßig eine Sicherung exportieren.</p>`;
+/** Speicher-Übersicht und Schalter „Grafiken offline“ (Teil von „Sicherung & Speicher“). */
+function settingsStorageWire(el) {
   renderStorageOverview(el);
   el.querySelector('#about-icons-offline').addEventListener('change', async (e) => {
     const on = e.target.checked;
@@ -11596,7 +11624,7 @@ async function loadDpShifts(force = false) {
     if (statusEl) statusEl.textContent = '—';
     container.innerHTML = '<div class="empty-hint">Noch kein Dienstplan verbunden.<br><button type="button" class="btn-primary dp-connect" style="margin-top:14px">Dienstplan verbinden</button></div>';
     const btn = container.querySelector('.dp-connect');
-    if (btn) btn.addEventListener('click', () => { switchTab('einstellungen'); setTimeout(() => openSettingsPage('dienstplan'), 60); });
+    if (btn) btn.addEventListener('click', () => { switchTab('einstellungen'); setTimeout(() => openSettingsPage('zugang'), 60); });
     return;
   }
   const seq = ++dpLoadSeq; // nur die jüngste Anfrage darf rendern
@@ -13167,7 +13195,7 @@ async function savePushPrefs(prefs) {
 /** Baut die Gruppe „Benachrichtigungen“ in Einstellungen → Dienstplan auf. */
 async function renderPushSettings(host) {
   if (!host) return;
-  if (!dpConfigured()) { host.innerHTML = '<div class="set-group-header">Dienstplan-Änderungen</div><div class="set-group"><button type="button" class="set-row" data-push-dp><span class="set-row-text"><span class="set-row-title">Dienstplan verbinden</span><span class="set-row-sub">Mitteilungen bei neuen, geänderten und ausgefallenen Diensten gibt es mit verbundenem Dienstplan.</span></span></button></div>'; host.querySelector('[data-push-dp]').onclick = () => { closeSettingsPage(); setTimeout(() => openSettingsPage('dienstplan'), 50); }; return; }
+  if (!dpConfigured()) { host.innerHTML = '<div class="set-group-header">Dienstplan-Änderungen</div><div class="set-group"><button type="button" class="set-row" data-push-dp><span class="set-row-text"><span class="set-row-title">Dienstplan verbinden</span><span class="set-row-sub">Mitteilungen bei neuen, geänderten und ausgefallenen Diensten gibt es mit verbundenem Dienstplan.</span></span></button></div>'; host.querySelector('[data-push-dp]').onclick = () => { closeSettingsPage(); setTimeout(() => openSettingsPage('zugang'), 50); }; return; }
   const sup = pushSupport();
   const sub = await currentPushSubscription();
   const active = !!(sub && lsGet(PUSH_ENDPOINT_KEY) === sub.endpoint && Notification.permission === 'granted');
@@ -15255,7 +15283,7 @@ async function boxSettingsFill(el) {
   const foot = '<p class="set-group-footer">Das Userscript schickt Tagesdienstpläne verschlüsselt an deinen Worker – kein Kopieren und Einfügen mehr. Lesen kann sie nur die App (Schlüssel bleibt in deinem Konto, mit deinem Sync-Passwort verschlüsselt). Nicht abgeholte Sendungen löscht der Worker nach 14 Tagen.</p>';
   if (!syncOn()) {
     sec.innerHTML = `<div class="set-group"><div class="set-row"><span class="set-row-text set-row-sub">Braucht Konto &amp; Sync – der Briefkasten liegt auf deinem Worker.</span></div><div class="set-row"><button type="button" class="btn-secondary" id="box-to-sync" style="flex:1">Konto &amp; Sync öffnen</button></div></div>${foot}`;
-    sec.querySelector('#box-to-sync').onclick = () => openSettingsPage('konto');
+    sec.querySelector('#box-to-sync').onclick = () => openSettingsPage('zugang');
     return;
   }
   let info;
@@ -15608,14 +15636,13 @@ function loadQrLib() {
 
 // — Einstellungen → Konto & Sync —
 let syncUi = { mode: 'login', totpPending: null, totpSetup: null, sessions: null, versions: null };
-function settingsPageKonto(el, title) {
-  const on = syncOn();
-  const last = Number(lsGet(SYNC_LAST_KEY)) || 0;
-  if (!on) {
+/** Konto-Anmeldung bzw. Kontoverwaltung – Teil von „Anmeldung & Worker“. */
+function syncAccountSection(el) {
+  if (!syncOn()) {
     const url = lsGet(SYNC_URL_KEY) || lsGet(DP_WORKER_KEY) || '';
     const reg = syncUi.mode === 'register';
-    el.innerHTML = `${title}
-      <div class="set-group-header">${reg ? 'Konto anlegen' : 'Anmelden'}</div>
+    el.innerHTML = `
+      <div class="set-group-header">${reg ? 'Konto anlegen' : 'Konto – Anmelden'}</div>
       <div class="set-group">
         <div class="set-form"><label for="sy-url">Server (Worker-Adresse)</label><input type="url" id="sy-url" value="${escHtml(url)}" placeholder="https://….workers.dev" autocapitalize="off" autocomplete="off" spellcheck="false"></div>
         <div class="set-form"><label for="sy-user">Benutzername</label><input type="text" id="sy-user" value="${escHtml(lsGet(SYNC_USER_KEY))}" autocapitalize="off" autocomplete="username" spellcheck="false"></div>
@@ -15627,7 +15654,7 @@ function settingsPageKonto(el, title) {
       </div>
       <p class="set-group-footer${reg ? ' is-keep' : ''}">${reg
         ? 'Das Passwort verschlüsselt deine Daten auf dem Gerät – der Server kann sie nicht lesen. <b>Ohne Passwort sind die Server-Daten nicht wiederherstellbar.</b> Mind. 10 Zeichen.'
-        : 'Synchronisiert das Tagebuch samt Stammdaten und Einstellungen Ende-zu-Ende verschlüsselt – auch für den Zugriff vom Computer.'}</p>
+        : 'Das Konto synchronisiert das Tagebuch Ende-zu-Ende verschlüsselt und ist Voraussetzung für Kalender-Abo, Fotos und Push.'}</p>
       <div class="set-group"><button type="button" class="set-row set-action" id="sy-mode"><span class="set-row-text set-row-title">${reg ? 'Ich habe schon ein Konto – anmelden' : 'Neues Konto anlegen'}</span></button></div>`;
     el.querySelector('#sy-mode').onclick = () => { syncUi.mode = reg ? 'login' : 'register'; syncUi.totpPending = null; renderSettingsPage(); };
     el.querySelector('#sy-go').onclick = async () => {
@@ -15648,7 +15675,7 @@ function settingsPageKonto(el, title) {
         } else {
           await syncLogin({ url: u, username: user, password: pw, totp: (el.querySelector('#sy-totp') || {}).value });
           toast('Angemeldet.', 'success', 1800);
-          syncAskDpToken(u);
+          if (!dpConfigured()) toast('Angemeldet. Für den Dienstplan noch den Zugangsschlüssel eintragen.', 'info', 4500);
         }
         syncUi = { mode: 'login', totpPending: null, totpSetup: null, sessions: null, versions: null };
       } catch (err) {
@@ -15663,28 +15690,79 @@ function settingsPageKonto(el, title) {
         toast(err.message, err.code === 'totp_required' ? 'info' : 'error', 4500);
         return;
       }
-      renderSettings();
+      renderSettingsPage(); renderSettings();
     };
+    return;
+  }
+  el.innerHTML = `
+    <div class="set-group-header">Konto</div>
+    <div class="set-group">
+      <div class="set-row"><span class="set-row-text"><span class="set-row-title">${escHtml(lsGet(SYNC_USER_KEY))}</span><span class="set-row-sub">Angemeldet · ${escHtml(lsGet(SYNC_URL_KEY).replace(/^https:\/\//, ''))}</span></span></div>
+      ${setRow({ icon: 'cloud', color: 'blue', title: 'Sync &amp; Cloud', sub: 'Abgleich, Kalender-Abo, Fotos, frühere Stände', id: 'sy-to-konto' })}
+    </div>
+    <div class="set-group-header">Zwei-Faktor-Anmeldung</div>
+    <div class="set-group" id="sy-totp-box"><div class="set-row"><span class="set-row-text set-row-sub">Wird geladen …</span></div></div>
+    <div class="set-group-header">Angemeldete Geräte</div>
+    <div class="set-group" id="sy-sessions"><div class="set-row"><span class="set-row-text set-row-sub">Wird geladen …</span></div></div>
+    <div class="set-group set-group-gap">
+      <button type="button" class="set-row" id="sy-log"><span class="set-row-text"><span class="set-row-title">Zugriffsprotokoll</span><span class="set-row-sub">Wer den Worker abruft – Sync, Kalender, Dienstplan</span></span><span class="set-row-chev">${SET_ICONS.chev}</span></button>
+      <button type="button" class="set-row set-destructive" id="sy-logout"><span class="set-row-text set-row-title">Auf diesem Gerät abmelden</span></button>
+    </div>`;
+  el.querySelector('#sy-to-konto').onclick = () => openSettingsPage('konto');
+  el.querySelector('#sy-logout').onclick = async () => {
+    if (lsGet(SYNC_DIRTY_KEY) === '1' && !confirm('Es gibt noch ungesicherte Änderungen. Trotzdem abmelden?')) return;
+    await syncLogout(); toast('Abgemeldet. Die Daten bleiben auf diesem Gerät.', 'success'); renderSettingsPage(); renderSettings();
+  };
+  el.querySelector('#sy-log').onclick = () => openAccessLog();
+  syncRenderTotp(el);
+  syncRenderSessions(el);
+}
+
+/** „Anmeldung & Worker“: alle Zugangsdaten an einer Stelle. */
+function settingsPageZugang(el, title) {
+  el.innerHTML = `${title}
+    <div class="set-cols">
+      <div class="set-col" id="zg-sync"></div>
+      <div class="set-col" id="zg-dp"></div>
+    </div>`;
+  syncAccountSection(el.querySelector('#zg-sync'));
+  dpConnSection(el.querySelector('#zg-dp'));
+}
+
+/** Kurzinfo für die Zeile „Anmeldung & Worker“ in der Übersicht. */
+function zugangSummary() {
+  return [syncOn() ? 'Konto: ' + escHtml(lsGet(SYNC_USER_KEY)) : 'Konto: nicht angemeldet',
+    dpConfigured() ? 'Dienstplan verbunden' : 'Dienstplan nicht verbunden'].join(' · ');
+}
+
+function settingsPageKonto(el, title) {
+  const last = Number(lsGet(SYNC_LAST_KEY)) || 0;
+  if (!syncOn()) {
+    el.innerHTML = `${title}
+      <div class="set-group">
+        <div class="set-row"><span class="set-row-text"><span class="set-row-title">Nicht angemeldet</span><span class="set-row-sub">Sync, Kalender-Abo und Fotos brauchen ein Konto.</span></span></div>
+        ${setRow({ icon: 'key', color: 'yellow', title: 'Anmelden oder Konto anlegen', id: 'sy-to-zugang' })}
+      </div>`;
+    el.querySelector('#sy-to-zugang').onclick = () => openSettingsPage('zugang');
     return;
   }
   const dirty = lsGet(SYNC_DIRTY_KEY) === '1';
   el.innerHTML = `${title}
     <div class="set-cols">
       <div class="set-col">
-        <div class="set-group-header">Konto</div>
+        <div class="set-group-header">Synchronisierung</div>
         <div class="set-group">
-          <div class="set-row"><span class="set-row-text"><span class="set-row-title">${escHtml(lsGet(SYNC_USER_KEY))}</span><span class="set-row-sub">${escHtml(lsGet(SYNC_URL_KEY).replace(/^https:\/\//, ''))}</span></span></div>
           <div class="set-row"><span class="set-row-text"><span class="set-row-title">${dirty ? 'Ungesicherte Änderungen' : 'Synchronisiert'}</span><span class="set-row-sub">${last ? `Zuletzt ${homeDayLabel(new Date(last), new Date())}, ${formatTimeHM(new Date(last))}` : 'Noch nicht abgeglichen'} · Version ${escHtml(lsGet(SYNC_BASE_KEY) || '0')}</span></span></div>
           <button type="button" class="set-row set-action" id="sy-now"><span class="set-row-text set-row-title" style="font-weight:600">Jetzt synchronisieren</span></button>
           <div class="set-form"><label for="sy-device">Name dieses Geräts</label><input type="text" id="sy-device" value="${escHtml(syncDevice())}" maxlength="40" enterkeyhint="done"></div>
         </div>
 
-        <div class="set-group-header">Sicherheit</div>
-        <div class="set-group" id="sy-totp-box"><div class="set-row"><span class="set-row-text set-row-sub">Wird geladen …</span></div></div>
-        <div class="set-group-header">Angemeldete Geräte</div>
-        <div class="set-group" id="sy-sessions"><div class="set-row"><span class="set-row-text set-row-sub">Wird geladen …</span></div></div>
+        <div class="set-group-header">Datensicherung</div>
+        <div class="set-group" id="sy-versions"><button type="button" class="set-row set-action" id="sy-load-versions"><span class="set-row-text set-row-title">Frühere Stände anzeigen</span></button></div>
+        <p class="set-group-footer is-keep" id="sy-storage"></p>
+
         <div class="set-group set-group-gap">
-          <button type="button" class="set-row" id="sy-log"><span class="set-row-text"><span class="set-row-title">Zugriffsprotokoll</span><span class="set-row-sub">Wer den Worker abruft – Sync, Kalender, Dienstplan</span></span><span class="set-row-chev">${SET_ICONS.chev}</span></button>
+          ${setRow({ icon: 'key', color: 'yellow', title: 'Konto &amp; Anmeldung', sub: escHtml(lsGet(SYNC_USER_KEY)) + ' · Zwei-Faktor, Geräte, Abmelden', id: 'sy-to-zugang' })}
         </div>
       </div>
       <div class="set-col">
@@ -15700,13 +15778,6 @@ function settingsPageKonto(el, title) {
         <div class="set-group" id="sy-photos"><div class="set-row"><span class="set-row-text set-row-sub">Wird geladen …</span></div></div>
         <p class="set-group-footer is-keep">Einsatzfotos liegen verkleinert und Ende-zu-Ende verschlüsselt im Cloudflare-Speicher (R2) deines Workers. Bis 10 GB kostenlos – der Worker nimmt höchstens 9,5 GB an und schickt dir bei 80 % und 90 % eine Push-Nachricht. Nicht im „Als Bild teilen“.</p>
 
-        <div class="set-group-header">Datensicherung</div>
-        <div class="set-group" id="sy-versions"><button type="button" class="set-row set-action" id="sy-load-versions"><span class="set-row-text set-row-title">Frühere Stände anzeigen</span></button></div>
-        <p class="set-group-footer is-keep" id="sy-storage"></p>
-
-        <div class="set-group set-group-gap">
-          <button type="button" class="set-row set-destructive" id="sy-logout"><span class="set-row-text set-row-title">Auf diesem Gerät abmelden</span></button>
-        </div>
         <p class="set-group-footer">Ende-zu-Ende verschlüsselt (AES-256). Nicht synchronisiert wird der Dienstplan-Zugangsschlüssel – der bleibt nur auf dem jeweiligen Gerät.</p>
       </div>
     </div>`;
@@ -15717,14 +15788,8 @@ function settingsPageKonto(el, title) {
   devInp.oninput = () => lsSet(SYNC_DEVICE_KEY, devInp.value.trim() || null);
   devInp.onchange = () => { devInp.oninput(); syncSendDevice(el); };
   devInp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); devInp.blur(); } };
-  el.querySelector('#sy-logout').onclick = async () => {
-    if (lsGet(SYNC_DIRTY_KEY) === '1' && !confirm('Es gibt noch ungesicherte Änderungen. Trotzdem abmelden?')) return;
-    await syncLogout(); toast('Abgemeldet. Die Daten bleiben auf diesem Gerät.', 'success'); renderSettingsPage(); renderSettings();
-  };
+  el.querySelector('#sy-to-zugang').onclick = () => openSettingsPage('zugang');
   el.querySelector('#sy-load-versions').onclick = () => syncShowVersions(el);
-  el.querySelector('#sy-log').onclick = () => openAccessLog();
-  syncRenderTotp(el);
-  syncRenderSessions(el);
   syncRenderCal(el);
   syncRenderPhotos(el);
 }
@@ -15861,19 +15926,5 @@ async function syncShowVersions(el) {
     box.querySelectorAll('[data-restore-aside]').forEach((b) => b.addEventListener('click', () => restore({ aside: +b.dataset.restoreAside })));
   } catch (e) { toast(e.message, 'error'); }
 }
-/** Nach dem Anmelden: Dienstplan-Zugangsschlüssel separat abfragen (wird nicht synchronisiert). */
-function syncAskDpToken(url) {
-  if (lsGet(DP_TOKEN_KEY)) return;
-  setTimeout(() => {
-    const t = prompt('Dienstplan-Zugangsschlüssel für dieses Gerät (wird nicht synchronisiert, bleibt nur hier gespeichert). Leer lassen, falls nicht gebraucht:');
-    if (!t || !t.trim()) return;
-    if (!lsGet(DP_WORKER_KEY)) lsSet(DP_WORKER_KEY, url);
-    lsSet(DP_TOKEN_KEY, t.trim());
-    invalidateIcsCache();
-    toast('Dienstplan-Schlüssel gespeichert.', 'success');
-    renderSettings();
-  }, 400);
-}
-
 // Beim Start abgleichen (neuer Stand von einem anderen Gerät?)
 setTimeout(() => { if (syncOn()) syncNow({ quiet: true }).catch(() => {}); }, 2000);

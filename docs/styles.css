@@ -5323,3 +5323,4 @@ a.press-view.media-link .press-st { flex: 1; min-width: 0; }
   .dv-chip em { position: absolute; top: 5px; right: 6px; font-size: 11px; min-width: 16px; padding: 0 4px; }
 }
 .svt-foot a.btn-primary { text-decoration: none; display: inline-flex; align-items: center; }
+.sq-yellow { background: #ffb800; }
