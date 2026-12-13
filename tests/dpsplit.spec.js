@@ -176,3 +176,21 @@ test('Dienstplan: Suche nach Funkname/Dienststelle/Person, Zeitraum; Liste zeigt
   await expect(cards.first().locator('.dp-shift-summary')).toHaveText('RTW Tagdienst');
   noErrors(errors);
 });
+
+test('Dienstplan: viele Dienste und ein großes Tagebuch bauen schnell auf', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'einmal reicht');
+  const errors = await openApp(page);
+  const ms = await page.evaluate(async () => {
+    const url = 'https://worker.example';
+    lsSet(DP_WORKER_KEY, url); lsSet(DP_TOKEN_KEY, 'x'.repeat(40));
+    const shifts = [];
+    for (let i = 0; i < 60; i++) { const a = new Date(); a.setDate(a.getDate() + i - 10); a.setHours(i % 2 ? 6 : 18, 0, 0, 0);
+      shifts.push({ uid: 'u' + i, start: a.toISOString(), end: new Date(+a + 432e5).toISOString(), summary: 'RTW ' + (1600 + i), location: 'Musterstadt', colleagues: ['Muster Max', 'Beispiel Anna', 'Test Tina'] }); }
+    lsSet(ICS_CACHE_KEY, JSON.stringify({ url, at: Date.now(), shifts }));
+    for (let i = 0; i < 500; i++) { const a = new Date(); a.setDate(a.getDate() - i - 12); state.services.push({ id: 'p' + i, startAt: localDtStr(a), endAt: localDtStr(new Date(+a + 432e5)), vehicle: 'RTW 1611', colleagues: [], incidents: [] }); }
+    const box = document.getElementById('dienstplan-container');
+    const t0 = performance.now(); renderDpShifts(readIcsCache().shifts, box); return performance.now() - t0;
+  });
+  expect(ms).toBeLessThan(1500);
+  noErrors(errors);
+});

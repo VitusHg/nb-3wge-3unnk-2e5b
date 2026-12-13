@@ -578,9 +578,14 @@ function dpConfigured() {
   return !!(c.url && c.token);
 }
 
+// Gelesener Stand wird gemerkt, solange sich der gespeicherte Text nicht ändert – sonst würde
+// bei vielen Diensten × vielen Tagebuch-Diensten derselbe JSON-Text tausendfach neu gelesen.
+let icsCacheMemo = { raw: null, val: null };
 function readIcsCache() {
   try {
-    const c = JSON.parse(lsGet(ICS_CACHE_KEY, 'null'));
+    const raw = lsGet(ICS_CACHE_KEY, 'null');
+    if (raw !== icsCacheMemo.raw) icsCacheMemo = { raw, val: JSON.parse(raw) };
+    const c = icsCacheMemo.val;
     if (c && Array.isArray(c.shifts) && c.url === dpConfig().url) return c;
   } catch (_) {}
   return null;
@@ -6575,7 +6580,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 235;
+const APP_VERSION = 236;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   zugang: 'Anmeldung & Worker',
@@ -11744,7 +11749,8 @@ function initDpFilter() {
     const c = readIcsCache(), box = document.getElementById('dienstplan-container');
     if (c && box) renderDpShifts(c.shifts, box);
   };
-  q.addEventListener('input', () => { dpFilt.q = q.value; rerender(); });
+  let tq = 0;
+  q.addEventListener('input', () => { dpFilt.q = q.value; clearTimeout(tq); tq = setTimeout(rerender, 150); });
   range.addEventListener('change', () => { dpFilt.range = range.value; rerender(); if (range.value === 'custom' && !from.value) from.focus(); });
   from.addEventListener('change', () => { dpFilt.from = from.value; rerender(); });
   to.addEventListener('change', () => { dpFilt.to = to.value; rerender(); });
@@ -11780,6 +11786,11 @@ function dpPastShifts(all, now = Date.now()) {
 }
 
 function renderDpShifts(shifts, container) {
+  const own = !dpMemo;
+  if (own) dpMemo = { plan: new Map(), saved: new Map() };
+  try { renderDpShiftsInner(shifts, container); } finally { if (own) dpMemo = null; }
+}
+function renderDpShiftsInner(shifts, container) {
   updateDpInboxBadge();
   const detail = document.getElementById('dp-detail');
   const split = container.closest('.dp-split');
@@ -12044,6 +12055,12 @@ function importShiftChain(parts) {
 
 /** Bereits ins Tagebuch übernommener Dienst zu einem Dienstplan-Eintrag (±90 min). */
 function findSavedServiceForShift(shift) {
+  if (dpMemo && shift && dpMemo.saved.has(shift)) return dpMemo.saved.get(shift);
+  const r = findSavedServiceForShiftCalc(shift);
+  if (dpMemo && shift) dpMemo.saved.set(shift, r);
+  return r;
+}
+function findSavedServiceForShiftCalc(shift) {
   const svcs = state.services.filter((x) => !x.isSeg);
   if (shift.uid) {
     // 1. gemerkte Termin-ID, 2. Zuordnung über Verlauf/Beginnzeit (auch wenn sich die Zeit verschoben hat)
@@ -12114,7 +12131,15 @@ function importShiftToService(shift) {
 // ── Abgleich Tagebuch ↔ Dienstplan ────────────────────────────────────────
 // Ein übernommener Dienst merkt sich die Termin-ID (dpUid). Ändert sich der
 // Termin im Dienstplan, zeigt das Tagebuch die Unterschiede mit „Übernehmen“.
+/** Während des Aufbaus der Dienstplan-Liste: Zuordnungen nur einmal je Dienst berechnen. */
+let dpMemo = null;
 function planShiftForService(svc) {
+  if (dpMemo && svc && dpMemo.plan.has(svc)) return dpMemo.plan.get(svc);
+  const r = planShiftForServiceCalc(svc);
+  if (dpMemo && svc) dpMemo.plan.set(svc, r);
+  return r;
+}
+function planShiftForServiceCalc(svc) {
   if (!svc || svc.isSeg) return null;
   const cache = readIcsCache();
   if (!cache || !Array.isArray(cache.shifts)) return null;
@@ -13855,9 +13880,17 @@ function dpInboxMarkAllRead() {
 // — Verlauf pro Dienst (wie „Verlauf“ in der Dienstplan-App) ——————————————
 const DP_HISTORY_KEY = 'etb_dp_history';
 
+let dpHistMemo = { raw: null, val: null };
 function readDpHistory() {
+  const raw = lsGet(DP_HISTORY_KEY, 'null');
+  if (raw === dpHistMemo.raw && dpHistMemo.val) return dpHistMemo.val;
+  const val = readDpHistoryRaw(raw);
+  dpHistMemo = { raw, val };
+  return val;
+}
+function readDpHistoryRaw(raw) {
   let h = {};
-  try { const x = JSON.parse(lsGet(DP_HISTORY_KEY, 'null')); h = x && x.history && typeof x.history === 'object' ? x.history : {}; } catch (_) { return {}; }
+  try { const x = JSON.parse(raw); h = x && x.history && typeof x.history === 'object' ? x.history : {}; } catch (_) { return {}; }
   // ältere Einträge „Ausfall zu Dienstende“ (vor der Korrektur im Worker) ausblenden
   const out = {};
   for (const [k, item] of Object.entries(h)) {
