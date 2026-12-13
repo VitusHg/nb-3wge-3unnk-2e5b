@@ -159,6 +159,19 @@
           <div id="dienstplan-layout">
             <div id="dienstplan-toolbar">
               <span id="dienstplan-sync-status" class="dp-sync-status">—</span>
+              <div id="dp-filter" class="tdp-filter dp-filter">
+                <div class="tdp-q"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg><input type="search" id="dp-q" placeholder="Funkname, Dienststelle, Person …" aria-label="Dienstplan durchsuchen" autocomplete="off" enterkeyhint="search"><span class="tdp-n" id="dp-q-n"></span><button type="button" class="tdp-reset" id="dp-q-reset" aria-label="Suche und Zeitraum zurücksetzen" title="Zurücksetzen" hidden>✕</button></div>
+                <select id="dp-range" aria-label="Zeitraum">
+                  <option value="">Alle Zeiträume</option>
+                  <option value="7">Nächste 7 Tage</option>
+                  <option value="week">Diese Woche</option>
+                  <option value="nextweek">Nächste Woche</option>
+                  <option value="month">Dieser Monat</option>
+                  <option value="nextmonth">Nächster Monat</option>
+                  <option value="custom">Zeitraum wählen …</option>
+                </select>
+                <span class="dp-range-custom" id="dp-range-custom" hidden><input type="date" id="dp-from" aria-label="Von"><span>–</span><input type="date" id="dp-to" aria-label="Bis"></span>
+              </div>
             </div>
             <div class="dp-split">
               <div id="dienstplan-container">

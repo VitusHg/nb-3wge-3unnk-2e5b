@@ -142,3 +142,37 @@ test('Dienstplan: vergangene Dienste mit Verlauf im aufklappbaren Bereich', asyn
   }
   noErrors(errors);
 });
+
+test('Dienstplan: Suche nach Funkname/Dienststelle/Person, Zeitraum; Liste zeigt höchstens zwei Namen', async ({ page, isMobile }) => {
+  const errors = await openApp(page);
+  await withPlan(page);
+  await page.evaluate(() => {
+    const c = readIcsCache();
+    c.shifts[0].colleagues = ['Muster Max', 'Beispiel Anna', 'Test Tina'];
+    lsSet(ICS_CACHE_KEY, JSON.stringify(c));
+    renderDpShifts(c.shifts, document.getElementById('dienstplan-container'));
+  });
+  const cards = page.locator('#dienstplan-container > .dp-day-group .dp-shift-card');
+  await expect(cards).toHaveCount(2);
+  if (!isMobile) await expect(cards.first().locator('.is-crew')).toHaveText('👥 Muster Max · Beispiel Anna …');
+  await page.locator('#dp-q').fill('probe');
+  await expect(cards).toHaveCount(1);
+  await expect(cards.first().locator('.dp-shift-summary')).toHaveText('KTW Nachtdienst');
+  await expect(page.locator('#dp-q-n')).toHaveText('1 von 2');
+  await page.locator('#dp-q').fill('musterstadt rtw');
+  await expect(cards).toHaveCount(1);
+  await page.locator('#dp-q-reset').click();
+  await expect(cards).toHaveCount(2);
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: test.info().outputPath('dp-filter.png') });
+  // Zeitraum: nur morgen
+  const d = await page.evaluate(() => { const x = new Date(); x.setDate(x.getDate() + 1); return localDateStr(x); });
+  await page.locator('#dp-range').selectOption('custom');
+  await page.locator('#dp-from').fill(d);
+  await page.locator('#dp-from').dispatchEvent('change');
+  await page.locator('#dp-to').fill(d);
+  await page.locator('#dp-to').dispatchEvent('change');
+  await expect(cards).toHaveCount(1);
+  await expect(cards.first().locator('.dp-shift-summary')).toHaveText('RTW Tagdienst');
+  noErrors(errors);
+});

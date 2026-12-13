@@ -6575,7 +6575,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 234;
+const APP_VERSION = 235;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   zugang: 'Anmeldung & Worker',
@@ -11698,6 +11698,59 @@ function wireDpShiftActions(el, i) {
   if (open) open.addEventListener('click', () => { selectedServiceId = i.saved.id; switchTab('dienste'); });
 }
 
+// ── Dienstplan: Suche (Funkname, Dienststelle, Person) und Zeitraum ──
+let dpFilt = { q: '', range: '', from: '', to: '' };
+/** Personen eines Dienstplan-Eintrags (Titel bleiben beim Namen). */
+function dpCrewNames(s) {
+  return Array.isArray(s.colleagues) ? mergeCrewTitles(s.colleagues) : crewOf(s.description || '').colleagues;
+}
+/** Zeitraum [a, b) aus der Auswahl, sonst null. */
+function dpRangeBounds(f = dpFilt, now = new Date()) {
+  const d0 = new Date(now); d0.setHours(0, 0, 0, 0);
+  const add = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+  const mon = add(d0, -((d0.getDay() + 6) % 7));
+  switch (f.range) {
+    case '7': return [d0, add(d0, 7)];
+    case 'week': return [mon, add(mon, 7)];
+    case 'nextweek': return [add(mon, 7), add(mon, 14)];
+    case 'month': return [new Date(d0.getFullYear(), d0.getMonth(), 1), new Date(d0.getFullYear(), d0.getMonth() + 1, 1)];
+    case 'nextmonth': return [new Date(d0.getFullYear(), d0.getMonth() + 1, 1), new Date(d0.getFullYear(), d0.getMonth() + 2, 1)];
+    case 'custom': {
+      const a = f.from ? parseLocalDt(f.from + 'T00:00') : null, b = f.to ? parseLocalDt(f.to + 'T00:00') : null;
+      if (!a && !b) return null;
+      return [a || new Date(0), b ? add(b, 1) : new Date(8.64e15)];
+    }
+    default: return null;
+  }
+}
+const dpFilterActive = () => !!(dpFilt.q.trim() || dpRangeBounds());
+function dpShiftMatches(s, bounds = dpRangeBounds()) {
+  if (bounds && !(+new Date(s.start) < +bounds[1] && +new Date(s.end) > +bounds[0])) return false;
+  const words = tdpFold(dpFilt.q).split(' ').filter(Boolean);
+  if (!words.length) return true;
+  const saved = findSavedServiceForShift(s);
+  const hay = tdpFold([s.summary, s.location, dpCrewNames(s).join(' '), saved && saved.vehicle, saved && saved.location, (saved && saved.colleagues || []).join(' ')].filter(Boolean).join(' '));
+  return words.every((w) => hay.includes(w));
+}
+function initDpFilter() {
+  const q = document.getElementById('dp-q');
+  if (!q || q._bound) return;
+  q._bound = true;
+  const range = document.getElementById('dp-range'), cust = document.getElementById('dp-range-custom');
+  const from = document.getElementById('dp-from'), to = document.getElementById('dp-to'), reset = document.getElementById('dp-q-reset');
+  const rerender = () => {
+    cust.hidden = dpFilt.range !== 'custom';
+    reset.hidden = !dpFilterActive();
+    const c = readIcsCache(), box = document.getElementById('dienstplan-container');
+    if (c && box) renderDpShifts(c.shifts, box);
+  };
+  q.addEventListener('input', () => { dpFilt.q = q.value; rerender(); });
+  range.addEventListener('change', () => { dpFilt.range = range.value; rerender(); if (range.value === 'custom' && !from.value) from.focus(); });
+  from.addEventListener('change', () => { dpFilt.from = from.value; rerender(); });
+  to.addEventListener('change', () => { dpFilt.to = to.value; rerender(); });
+  reset.addEventListener('click', () => { dpFilt = { q: '', range: '', from: '', to: '' }; q.value = ''; range.value = ''; from.value = ''; to.value = ''; rerender(); });
+}
+
 let dpPastOpen = false;
 /** Vergangene Dienste mit Verlauf: aus dem Kalender (falls noch drin), aus dem gespeicherten
  *  Dienstplan-Verlauf und aus Tagesdienstplänen mit Änderungsverlauf. Neueste zuerst. */
@@ -11732,8 +11785,19 @@ function renderDpShifts(shifts, container) {
   const split = container.closest('.dp-split');
   const now = Date.now();
   const all = (shifts || []).filter((x) => x && x.start && x.end).sort((a, b) => new Date(a.start) - new Date(b.start));
-  const upcoming = all.filter((x) => +new Date(x.end) > now);
-  const past = dpPastShifts(all, now);
+  const upcomingAll = all.filter((x) => +new Date(x.end) > now);
+  const pastAll = dpPastShifts(all, now);
+  const bounds = dpRangeBounds();
+  const upcoming = upcomingAll.filter((x) => dpShiftMatches(x, bounds));
+  const past = pastAll.filter((x) => dpShiftMatches(x, bounds));
+  const nEl = document.getElementById('dp-q-n');
+  if (nEl) nEl.textContent = dpFilterActive() ? `${upcoming.length + past.length} von ${upcomingAll.length + pastAll.length}` : '';
+  if (!upcoming.length && !past.length && dpFilterActive()) {
+    container.innerHTML = '<div class="empty-hint">Kein Dienst passt zu Suche und Zeitraum.</div>';
+    dpRenderState = { infos: new Map(), container };
+    if (detail) detail.innerHTML = '<div class="dp-detail-empty">Kein Dienst ausgewählt</div>';
+    return;
+  }
   if (!upcoming.length && !past.length) {
     container.innerHTML = '<div class="empty-hint">Keine Dienste im Kalender gefunden.</div>';
     if (split) split.classList.remove('has-detail');
@@ -11746,7 +11810,7 @@ function renderDpShifts(shifts, container) {
   };
   // aneinander anschließende, noch nicht übernommene Einträge → „Zusammen übernehmen“ am ersten Teil
   const chainStart = new Map();
-  dpShiftChains(upcoming.filter((x) => !findSavedServiceForShift(x))).forEach((c) => chainStart.set(c[0], c));
+  dpShiftChains(upcomingAll.filter((x) => !findSavedServiceForShift(x))).forEach((c) => chainStart.set(c[0], c));
   const ctx = { changes: recentDpChanges(), hist: readDpHistory(), chainStart };
   const wide = dpWide() && !!detail;
   if (split) split.classList.toggle('has-detail', wide);
@@ -11774,6 +11838,7 @@ function renderDpShifts(shifts, container) {
           </div>
           <div class="dp-shift-summary">${escHtml(s.summary || '—')}</div>
           ${s.location ? `<div class="dp-shift-meta">📍 ${escHtml(s.location)}</div>` : ''}
+          ${wide ? dpCrewShortHtml(s) : ''}
           ${wide ? `<div class="dp-shift-flags">${i.saved ? '<span class="dp-flag is-ok">✓ im Tagebuch</span>' : ''}${i.savedChange ? '<span class="dp-flag is-warn">⚠︎ weicht ab</span>' : ''}${tdpWarn ? '<span class="dp-flag is-crit">⚠ Fahrer:in fehlt</span>' : ''}</div>` : `
           ${dpCrewHtml(s)}
           ${portalPlanChipHtml(portalPlanFor(new Date(s.start), s.location), new Date(s.start), new Date(s.end))}
@@ -11791,11 +11856,11 @@ function renderDpShifts(shifts, container) {
     target.appendChild(group);
   } };
   if (upcoming.length) addGroups(upcoming, container);
-  else container.insertAdjacentHTML('beforeend', '<div class="empty-hint">Keine kommenden Dienste im Kalender.</div>');
+  else container.insertAdjacentHTML('beforeend', `<div class="empty-hint">${dpFilterActive() ? 'Keine kommenden Dienste passen zum Filter.' : 'Keine kommenden Dienste im Kalender.'}</div>`);
   if (past.length) {
     const det = document.createElement('details');
     det.className = 'dp-past';
-    det.open = dpPastOpen || (wide && past.some((x) => dpShiftKey(x) === dpSelKey));
+    det.open = dpPastOpen || (dpFilterActive() && !upcoming.length) || (wide && past.some((x) => dpShiftKey(x) === dpSelKey));
     det.innerHTML = `<summary><span>Vergangene Dienste</span><em>${past.length}</em></summary>`;
     det.addEventListener('toggle', () => { dpPastOpen = det.open; });
     const body = document.createElement('div');
@@ -11882,6 +11947,12 @@ window.matchMedia('(min-width: 900px)').addEventListener('change', () => {
 
 /** Besatzung (+ Zusatzinfo) einer Dienstplan-Karte; Personen mit „·“ getrennt,
  *  damit „Name, BSc“ als eine Person erkennbar bleibt. */
+/** Kurz für die Liste: zwei Namen, dann „…“ (alle im Tooltip und rechts in der Ansicht). */
+function dpCrewShortHtml(s) {
+  const n = dpCrewNames(s);
+  if (!n.length) return '';
+  return `<div class="dp-shift-meta is-crew" title="${escHtml(n.join(' · '))}">👥 ${n.slice(0, 2).map(escHtml).join(' · ')}${n.length > 2 ? ' …' : ''}</div>`;
+}
 function dpCrewHtml(shift) {
   const p = Array.isArray(shift.colleagues) ? { colleagues: mergeCrewTitles(shift.colleagues), note: shift.note || '' } : crewOf(shift.description || '');
   return (p.colleagues.length ? `<div class="dp-shift-meta is-crew">👥 ${p.colleagues.map(escHtml).join(' · ')}</div>` : '')
@@ -13157,6 +13228,7 @@ function renderTdpPopup() {
 document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('#btn-tdp')) openTdpPopup(); });
 
 function initDpButtons() {
+  initDpFilter();
   const inboxBtn = document.getElementById('btn-dp-inbox');
   if (inboxBtn && !inboxBtn._bound) {
     inboxBtn._bound = true;
