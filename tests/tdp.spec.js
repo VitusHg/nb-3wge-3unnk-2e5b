@@ -105,3 +105,14 @@ test('Tagesdienstplan verknüpft das Fahrzeug wie im Tagebuch benannt', async ({
   expect(r).toEqual(['RTW 1637', 'RTW 1637', 'RTW 1999']);
   noErrors(errors);
 });
+
+test('Änderungsverlauf: Titel nach Komma bleiben beim Namen', async ({ page }) => {
+  const errors = await openApp(page);
+  const r = await page.evaluate(() => tdpChangeParse({ t: 'RTW 18:00–06:00: + Muster Max + Beispiel Anna, Mag. · offen: x' }).parts
+    .concat(tdpChangeParse({ t: 'RTW 18:00–06:00: + Probe Paul, + Test Tina, Dipl.-Ing., − Demo Dora, BA' }).parts));
+  const crew = r.filter((p) => p.k === 'crewchg').flatMap((p) => p.list.map((x) => (x.plus ? '+' : '−') + x.n));
+  expect(crew).toContain('+Test Tina, Dipl.-Ing.');
+  expect(crew).toContain('−Demo Dora, BA');
+  expect(crew.some((c) => /^.(g\.|pl\.-Ing\.|)$/.test(c))).toBe(false);
+  noErrors(errors);
+});

@@ -6575,7 +6575,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 233;
+const APP_VERSION = 234;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   zugang: 'Anmeldung & Worker',
@@ -12479,7 +12479,12 @@ function tdpChangeParse(c) {
       if ((x = p.match(/^Nummer (\S+)$/))) return { k: 'nr', t: x[1] };
       if ((x = p.match(/^Nummer (\S+) → (\S+)$/))) return { k: 'nrchg', a: x[1], b: x[2] };
       if ((x = p.match(/^Zeit (\S+) → (\S+)$/))) return { k: 'time', a: x[1], b: x[2] };
-      if (/^[+−] /.test(p)) return { k: 'crewchg', list: p.split(', ').map((y) => ({ plus: y[0] === '+', n: y.slice(2) })) };
+      if (/^[+−] /.test(p)) {
+        // Titel nach Komma („Name, Mag.“) gehören zum Namen davor – nur „+ “/„− “ beginnt eine neue Person
+        const list = [];
+        p.split(', ').forEach((y) => { if (/^[+−] /.test(y) || !list.length) list.push({ plus: y[0] === '+', n: y.replace(/^[+−] /, '') }); else list[list.length - 1].n += ', ' + y; });
+        return { k: 'crewchg', list };
+      }
       if ((x = p.match(/^offen: (.+)$/))) return { k: 'open', t: x[1] };
       if ((x = p.match(/^besetzt: (.+)$/))) return { k: 'filled', t: x[1] };
       if ((x = p.match(/^Notiz „([\s\S]*)“$/))) return { k: 'note', t: x[1] };
