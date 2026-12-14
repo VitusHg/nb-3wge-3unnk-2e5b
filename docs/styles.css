@@ -5412,3 +5412,12 @@ a.press-view.media-link .press-st { flex: 1; min-width: 0; }
 .dp-range-custom[hidden] { display: none; }
 .dp-range-custom input { flex: 1; min-width: 0; width: auto; margin: 0; padding: 7px 8px; border-radius: 10px; border: 0; background: var(--fill); color: var(--text); font: inherit; font-size: 14px; }
 @media (max-width: 520px) { .dp-filter .tdp-q, .dp-filter select { flex-basis: 100%; } }
+
+/* ── Statistik: NACA / Einsatzart / Statistikkennzahl antippbar ── */
+.sx-legend li.is-link, .sx-naca-col.is-link, .rank-item.is-link { cursor: pointer; border-radius: 8px; }
+@media (hover: hover) { .sx-legend li.is-link:hover, .rank-item.is-link:hover { background: var(--fill); } .sx-naca-col.is-link:hover .sx-naca-bar { filter: brightness(1.12); } }
+.si-head { display: flex; align-items: center; gap: 12px; margin: 2px 0 12px; }
+.si-head h3 { margin: 0; font-size: 18px; line-height: 1.25; }
+.si-head span { color: var(--text2); font-size: 13px; }
+.si-head .naca-badge { width: 44px; height: 44px; font-size: 20px; flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 12px; }
+.si-ic { width: 44px; height: 44px; flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 12px; background: var(--fill); font-size: 22px; }

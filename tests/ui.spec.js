@@ -201,3 +201,33 @@ test('NACA-Merkhilfe: alle Stufen bis 7 erreichbar, auch bei niedrigem Fenster',
   expect(clipped).toBeLessThanOrEqual(1);
   noErrors(errors);
 });
+
+test('Statistik: NACA, Einsatzart und Statistikkennzahl antippen zeigt die Einsätze', async ({ page }, info) => {
+  const data = require('./helpers').sampleState();
+  const inc = data.services[0].incidents;
+  Object.assign(inc[0], { naca: 3, einsatzart: '1', statKz: '2', lights: true, pzc: { diag: '', age: 80 } });
+  Object.assign(inc[1], { naca: 3, einsatzart: '1' });
+  Object.assign(inc[2], { naca: 5, statKz: '2' });
+  const errors = await openApp(page, data);
+  await page.evaluate(() => switchTab('statistik'));
+  const col = page.locator('[data-sinc="naca:3"]').first();
+  await col.click();
+  const dlg = page.locator('#dialog-colleague');
+  await expect(dlg).toBeVisible();
+  await expect(dlg.locator('.si-head h3')).toContainText('NACA 3');
+  await expect(dlg.locator('.cp-svc')).toHaveCount(2);
+  await expect(dlg.locator('.cp-svc-t')).toHaveText([/Sturz|VU PKW/, /Sturz|VU PKW/]);
+  await page.screenshot({ path: info.outputPath('stats-naca.png') });
+  await dlg.locator('.dialog-close').first().click();
+  await page.waitForTimeout(400);
+  await page.locator('[data-sinc="einsatzart:1"]').first().click();
+  await expect(dlg.locator('.cp-svc')).toHaveCount(2);
+  await dlg.locator('.dialog-close').first().click();
+  await page.waitForTimeout(400);
+  await page.locator('[data-sinc="statKz:2"]').first().click();
+  await expect(dlg.locator('.cp-svc')).toHaveCount(2);
+  // Antippen öffnet den Einsatz
+  await dlg.locator('.cp-svc').first().click();
+  await expect(page.locator('#dialog-incident-view')).toBeVisible();
+  noErrors(errors);
+});

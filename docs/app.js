@@ -4491,13 +4491,69 @@ function printKostenersatz(y, m, mark) {
 }
 
 
+// ── Statistik: Antippen von NACA / Einsatzart / Statistikkennzahl → Liste der Einsätze ──
+let statsIncRows = null, statsIncFiltered = false;
+const STATS_INC_FIELDS = {
+  naca: { title: 'NACA', label: (c) => `NACA ${c} – ${NACA_LABELS[+c] || ''}`, match: (i, c) => String(parseInt(i.naca, 10)) === String(c) },
+  einsatzart: { title: 'Einsatzart', label: (c) => kennzahlLabel(EINSATZART_MAP, c), match: (i, c) => String(i.einsatzart || '') === String(c) },
+  statKz: { title: 'Statistikkennzahl', label: (c) => kennzahlLabel(STATKZ_MAP, c), match: (i, c) => String(i.statKz || '') === String(c) },
+};
+function openStatsIncidents(field, code) {
+  const f = STATS_INC_FIELDS[field];
+  const box = document.getElementById('colleague-body');
+  if (!f || !box) return;
+  const scope = statsIncRows || state.services.flatMap((svc) => (svc.incidents || []).map((inc) => ({ inc, svc })));
+  const rows = scope.filter(({ inc }) => f.match(inc, code))
+    .sort((a, b) => `${b.svc.startAt || ''}|${b.inc.createdAt || ''}`.localeCompare(`${a.svc.startAt || ''}|${a.inc.createdAt || ''}`));
+  const incs = rows.map((x) => x.inc);
+  const lights = incs.filter((i) => i.lights).length;
+  const ages = incs.map((i) => parseInt((i.pzc || {}).age, 10)).filter((a) => a >= 0 && a < 120);
+  const kws = countTop(incs.map((i) => i.alarmCode), 5);
+  const day = (d) => (d ? d.toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '');
+  const filtered = statsIncRows && statsIncFiltered;
+  const shown = rows.slice(0, 200);
+  document.getElementById('colleague-title').textContent = f.title;
+  const eb = document.getElementById('colleague-edit'); if (eb) eb.hidden = true;
+  box.innerHTML = `<div class="si-head">
+      ${field === 'naca' ? `<span class="naca-badge naca-${escHtml(code)}">${escHtml(code)}</span>` : `<span class="si-ic">${field === 'einsatzart' ? '🧭' : '📊'}</span>`}
+      <div><h3>${escHtml(f.label(code))}</h3><span>${rows.length} Einsätze${filtered ? ' · mit Statistik-Filter' : ''}</span></div>
+    </div>
+    <div class="cp-tiles">
+      <div><strong>${rows.length}</strong><small>Einsätze</small></div>
+      <div><strong>${incs.length ? Math.round((lights / incs.length) * 100) + '%' : '–'}</strong><small>Blaulicht</small></div>
+      <div><strong>${ages.length ? Math.round(ages.reduce((a, b) => a + b, 0) / ages.length) : '–'}</strong><small>Ø Alter</small></div>
+      <div><strong>${new Set(rows.map((x) => x.svc.id)).size}</strong><small>Dienste</small></div>
+    </div>
+    ${kws.length ? `<div class="cp-sub">Häufigste Stichwörter</div><div class="cp-chips">${kws.map(([k, n]) => `<span>${escHtml(k)} · ${n}×</span>`).join('')}</div>` : ''}
+    <div class="cp-sub">Einsätze · ${rows.length}</div>
+    <div class="cp-list">${shown.map(({ inc, svc }) => `<button type="button" class="cp-svc" data-si-inc="${escHtml(inc.id)}" data-si-svc="${escHtml(svc.id)}">
+        <span class="cp-svc-d">${shiftCodeHtml(svc.startAt, 'is-small')}<span>${escHtml(day(parseLocalDt(svc.startAt)))}</span></span>
+        <span class="cp-svc-m"><span class="cp-svc-t">${inc.lights ? '🔵 ' : ''}${escHtml(inc.alarmCode || 'Einsatz')}</span><small>${escHtml([inc.from, inc.to].filter(Boolean).join(' → ') || (inc.pzc && inc.pzc.diag ? 'PZC ' + inc.pzc.diag : ''))}</small></span>
+        <span class="cp-svc-n">${escHtml(svc.vehicle || '')}</span></button>`).join('')}
+      ${rows.length > shown.length ? `<p class="cp-line">… und ${rows.length - shown.length} weitere</p>` : ''}
+      ${!rows.length ? '<p class="cp-line">Keine Einsätze.</p>' : ''}</div>`;
+  box.querySelectorAll('[data-si-inc]').forEach((b) => b.addEventListener('click', () => {
+    closeDialog('dialog-colleague'); document.querySelectorAll('.lp-ov').forEach((x) => x.remove());
+    setTimeout(() => openIncidentView(b.dataset.siSvc, b.dataset.siInc), 260);
+  }));
+  box.scrollTop = 0;
+  openDialog('dialog-colleague');
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest && e.target.closest('[data-sinc]');
+  if (!b) return;
+  e.preventDefault(); e.stopPropagation();
+  const [field, ...rest] = b.dataset.sinc.split(':');
+  openStatsIncidents(field, rest.join(':'));
+}, true);
+
 /** Vollständige Rangliste als Popup – mit Podest-Medaillen, Anteil und Suche. */
 function showListPopup(title, items, meta = {}) {
   const color = meta.color || 'var(--accent)';
   const total = items.reduce((n, [, c]) => n + c, 0);
   const max = items.length ? items[0][1] : 1;
   const medal = ['🥇', '🥈', '🥉'];
-  const row = ([label, count], i) => `<li class="lp-row${i < 3 ? ' is-top' : ''}" style="--i:${Math.min(i, 12)}" data-q="${escHtml(String(label).toLowerCase())}"${meta.colleague ? ` data-colleague="${escHtml(String(label))}"` : ''}${meta.vehicle ? ` data-vehicle="${escHtml(String(label))}"` : ''}${meta.place ? ` data-place="${escHtml(String(label))}"` : ''}${meta.station ? ` data-station="${escHtml(String(label))}"` : ''}>
+  const row = ([label, count, code], i) => `<li class="lp-row${i < 3 ? ' is-top' : ''}" style="--i:${Math.min(i, 12)}" data-q="${escHtml(String(label).toLowerCase())}"${meta.incField && code ? ` data-sinc="${escHtml(meta.incField + ':' + code)}"` : ''}${meta.colleague ? ` data-colleague="${escHtml(String(label))}"` : ''}${meta.vehicle ? ` data-vehicle="${escHtml(String(label))}"` : ''}${meta.place ? ` data-place="${escHtml(String(label))}"` : ''}${meta.station ? ` data-station="${escHtml(String(label))}"` : ''}>
       <span class="lp-n"${i < 8 && items.length > 1 ? ` style="--pc:${PIE_COLORS[i % PIE_COLORS.length]}"` : ''}>${i < 3 ? medal[i] : i + 1}</span>
       ${meta.lead ? meta.lead(label) : ''}
       <span class="lp-main"><span class="lp-l">${escHtml(String(label))}</span>
@@ -4656,7 +4712,7 @@ function renderStats() {
   const rankKennzahl = (field, map) => {
     const m = {};
     allInc.forEach((i) => { const c = i[field]; if (c) m[c] = (m[c] || 0) + 1; });
-    return Object.entries(m).sort((a, b) => b[1] - a[1]).map(([c, n]) => [kennzahlLabel(map, c), n]);
+    return Object.entries(m).sort((a, b) => b[1] - a[1]).map(([c, n]) => [kennzahlLabel(map, c), n, c]);
   };
   const allEinsatzart = rankKennzahl('einsatzart', EINSATZART_MAP);
   const allStatKz = rankKennzahl('statKz', STATKZ_MAP);
@@ -4710,7 +4766,7 @@ function renderStats() {
     const avg = filled ? Math.round(sum / filled) : null;
     const items = counts.map((count, n) => {
       const pct = Math.round(count / maxCount * 100);
-      return `<li class="rank-item">
+      return `<li class="rank-item${count ? ' is-link' : ''}"${count ? ` role="button" data-sinc="naca:${n}"` : ''}>
         <span class="rank-num">${n}</span>
         <div class="rank-bar-wrap"><div class="rank-bar" style="width:${pct}%"></div></div>
         <span class="rank-label">${escHtml(NACA_LABELS[n])}</span>
@@ -4731,6 +4787,7 @@ function renderStats() {
     statsVehicles.length + statsLocations.length + statsColleagues.length +
     statsKeywords.length + statsPzcs.length + statsNacaValues.length +
     statsEinsatzarten.length + statsStatKz.length;
+  statsIncFiltered = activeFilterCount > 0;
 
   container.innerHTML = `
     ${reviewsEntryHtml()}
@@ -4825,14 +4882,14 @@ function renderStats() {
 
   // Anteile als segmentierter Balken + Legende
   const SHARE_COLS = ['#0a84ff', '#30d158', '#ff9f0a', '#bf5af2', '#ff453a', '#64d2ff', '#ffd60a', '#8e8e93'];
-  function shareCard({ key, title, icon, color, items, meta }) {
+  function shareCard({ key, title, icon, color, items, meta, field }) {
     const tot = items.reduce((n, [, c]) => n + c, 0);
     const shown = items.slice(0, 6);
     const other = tot - shown.reduce((n, [, c]) => n + c, 0);
     const parts = other > 0 ? [...shown, ['Sonstige', other]] : shown;
     return `<section class="sx-card" style="--mc:${color}">${head(icon, title, meta, key, items.length)}
       ${!tot ? empty : `<div class="sx-share">${parts.map(([, c], i) => `<span style="flex:${c};background:${SHARE_COLS[i % SHARE_COLS.length]}"></span>`).join('')}</div>
-      <ul class="sx-legend">${parts.map(([l, c], i) => `<li><span class="sx-dot" style="background:${SHARE_COLS[i % SHARE_COLS.length]}"></span><span class="sx-legend-l">${escHtml(String(l))}</span><span class="sx-legend-p">${pctOf(c, tot)} %</span><span class="sx-legend-c">${c}</span></li>`).join('')}</ul>`}
+      <ul class="sx-legend">${parts.map(([l, c, code], i) => `<li${field && code ? ` class="is-link" role="button" data-sinc="${escHtml(field + ':' + code)}"` : ''}><span class="sx-dot" style="background:${SHARE_COLS[i % SHARE_COLS.length]}"></span><span class="sx-legend-l">${escHtml(String(l))}</span><span class="sx-legend-p">${pctOf(c, tot)} %</span><span class="sx-legend-c">${c}</span></li>`).join('')}</ul>`}
     </section>`;
   }
 
@@ -4843,7 +4900,7 @@ function renderStats() {
     const max = Math.max(1, ...counts);
     const avg = filled ? sum / filled : null;
     return `<section class="sx-card" style="--mc:#ff9f0a">${head('🩺', 'NACA-Skala', `${filled}/${totalInc} Einsätze`)}
-      ${!filled ? empty : `<div class="sx-naca">${counts.map((n, i) => `<div class="sx-naca-col" title="${escHtml(NACA_LABELS[i])}"><span class="sx-naca-n">${n || ''}</span><span class="sx-naca-bar naca-${i}" style="height:${n ? Math.max(6, Math.round((n / max) * 100)) : 0}%"></span><span class="naca-badge naca-${i}">${i}</span></div>`).join('')}</div>
+      ${!filled ? empty : `<div class="sx-naca">${counts.map((n, i) => `<div class="sx-naca-col${n ? ' is-link' : ''}" title="${escHtml(NACA_LABELS[i])}"${n ? ` role="button" data-sinc="naca:${i}"` : ''}><span class="sx-naca-n">${n || ''}</span><span class="sx-naca-bar naca-${i}" style="height:${n ? Math.max(6, Math.round((n / max) * 100)) : 0}%"></span><span class="naca-badge naca-${i}">${i}</span></div>`).join('')}</div>
       <div class="sx-naca-avg"><span class="naca-badge naca-${Math.round(avg)}">${fmt1(avg)}</span><span><strong>Ø NACA ${fmt1(avg)}</strong><small>${escHtml(NACA_LABELS[Math.round(avg)])}</small></span></div>`}
     </section>`;
   }
@@ -4861,6 +4918,7 @@ function renderStats() {
 
   // Wann ist was los? Wochentag × Tageszeit (nur Einsätze mit plausibler Uhrzeit)
   const incX = filteredSvcs.flatMap((sv) => (sv.incidents || []).filter(incFilter).map((inc) => ({ inc, svc: sv })));
+  statsIncRows = incX; // für die Einsatzliste beim Antippen (NACA, Einsatzart, Statistikkennzahl)
   function timeCard() {
     const grid = Array.from({ length: 7 }, () => Array(8).fill(0));
     let n = 0;
@@ -4954,8 +5012,8 @@ function renderStats() {
       ${allTo.length ? podiumCard({ key: 'Top Ziele', title: 'Häufigste Ziele', icon: '🏥', color: '#ff375f', items: allTo, meta: `${routeFilled}/${totalInc} Einsätze`, attr: (l) => `data-place="${escHtml(String(l))}"` }) : ''}
       ${allFrom.length ? podiumCard({ key: 'Top Startorte', title: 'Häufigste Startorte', icon: '📍', color: '#5e5ce6', items: allFrom, attr: (l) => `data-place="${escHtml(String(l))}"` }) : ''}
       <div class="stats-group-title sx-group">Kennzahlen &amp; Patient</div>
-      ${shareCard({ key: 'Einsatzart', title: 'Einsatzart', icon: '🧭', color: '#0a84ff', items: allEinsatzart, meta: `${eaFilled}/${totalInc} Einsätze` })}
-      ${shareCard({ key: 'Statistikkennzahl', title: 'Statistikkennzahl', icon: '📊', color: '#30d158', items: allStatKz, meta: `${kzFilled}/${totalInc} Einsätze` })}
+      ${shareCard({ key: 'Einsatzart', title: 'Einsatzart', icon: '🧭', color: '#0a84ff', items: allEinsatzart, meta: `${eaFilled}/${totalInc} Einsätze`, field: 'einsatzart' })}
+      ${shareCard({ key: 'Statistikkennzahl', title: 'Statistikkennzahl', icon: '📊', color: '#30d158', items: allStatKz, meta: `${kzFilled}/${totalInc} Einsätze`, field: 'statKz' })}
       ${nacaCard()}
       ${ageCard()}
       ${podiumCard({ key: 'Top PZC', title: 'PZC', icon: '🏥', color: '#bf5af2', items: allPzc, meta: `${pzcFilled}/${totalInc} Einsätze` })}
@@ -5005,8 +5063,8 @@ function renderStats() {
   const popupMeta = {
     'Top Einsätze': { icon: '🚨', color: '#ff453a', unit: 'Einsätze' },
     'Top PZC': { icon: '🏥', color: '#bf5af2', unit: 'Einsätze' },
-    'Einsatzart': { icon: '🧭', color: '#0a84ff', unit: 'Einsätze' },
-    'Statistikkennzahl': { icon: '📊', color: '#30d158', unit: 'Einsätze' },
+    'Einsatzart': { icon: '🧭', color: '#0a84ff', unit: 'Einsätze', incField: 'einsatzart' },
+    'Statistikkennzahl': { icon: '📊', color: '#30d158', unit: 'Einsätze', incField: 'statKz' },
     'Top Kolleg:innen': { icon: '🤝', color: '#30d158', unit: 'Dienste', lead: popupAv, colleague: true },
     'Top Fahrzeug': { icon: '🚑', color: '#0a84ff', unit: 'Dienste', lead: popupVeh, vehicle: true },
     'Top Dienststelle': { icon: '🏠', color: '#ff9f0a', unit: 'Dienste', station: true },
@@ -6580,7 +6638,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 238;
+const APP_VERSION = 239;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   zugang: 'Anmeldung & Worker',
