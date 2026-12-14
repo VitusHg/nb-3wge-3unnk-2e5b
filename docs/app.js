@@ -6580,7 +6580,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 236;
+const APP_VERSION = 237;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   zugang: 'Anmeldung & Worker',
@@ -11705,6 +11705,19 @@ function wireDpShiftActions(el, i) {
 
 // ── Dienstplan: Suche (Funkname, Dienststelle, Person) und Zeitraum ──
 let dpFilt = { q: '', range: '', from: '', to: '' };
+/** Fahrzeug eines Dienstplan-Eintrags aus dem gespeicherten Tagesdienstplan („RTW 1823“):
+ *  deine eingeteilte Zeile, die zeitlich mit dem Eintrag überlappt. Sonst null. */
+function dpShiftVehicle(s) {
+  const a = new Date(s.start), b = new Date(s.end);
+  const hit = portalPlanFor(a, s.location);
+  if (!hit) return null;
+  const mine = hit.plan.rows.filter((r) => r.self && r.nr).map((r) => ({ r, t: tdpRowTimes(hit.plan.date, r) }))
+    .filter((x) => x.t && Math.min(+b, +x.t.b) - Math.max(+a, +x.t.a) > 0)
+    .sort((x, y) => (Math.min(+b, +y.t.b) - Math.max(+a, +y.t.a)) - (Math.min(+b, +x.t.b) - Math.max(+a, +x.t.a)));
+  return mine.length ? tdpVehicleName(mine[0].r) : null;
+}
+/** Anzeigename: Fahrzeug aus dem Tagesdienstplan, sonst die Bezeichnung aus dem Kalender. */
+const dpShiftTitle = (s) => dpShiftVehicle(s) || s.summary || '';
 /** Personen eines Dienstplan-Eintrags (Titel bleiben beim Namen). */
 function dpCrewNames(s) {
   return Array.isArray(s.colleagues) ? mergeCrewTitles(s.colleagues) : crewOf(s.description || '').colleagues;
@@ -11734,7 +11747,7 @@ function dpShiftMatches(s, bounds = dpRangeBounds()) {
   const words = tdpFold(dpFilt.q).split(' ').filter(Boolean);
   if (!words.length) return true;
   const saved = findSavedServiceForShift(s);
-  const hay = tdpFold([s.summary, s.location, dpCrewNames(s).join(' '), saved && saved.vehicle, saved && saved.location, (saved && saved.colleagues || []).join(' ')].filter(Boolean).join(' '));
+  const hay = tdpFold([s.summary, dpShiftVehicle(s), s.location, dpCrewNames(s).join(' '), saved && saved.vehicle, saved && saved.location, (saved && saved.colleagues || []).join(' ')].filter(Boolean).join(' '));
   return words.every((w) => hay.includes(w));
 }
 function initDpFilter() {
@@ -11847,7 +11860,7 @@ function renderDpShiftsInner(shifts, container) {
             <span class="dp-shift-time">${escHtml(dpFormatTime(s.start))} – ${escHtml(dpFormatTime(s.end))}</span>
             <span class="dp-shift-dur">${escHtml(dpDuration(s.start, s.end))}</span>
           </div>
-          <div class="dp-shift-summary">${escHtml(s.summary || '—')}</div>
+          <div class="dp-shift-summary">${escHtml(dpShiftTitle(s) || '—')}</div>
           ${s.location ? `<div class="dp-shift-meta">📍 ${escHtml(s.location)}</div>` : ''}
           ${wide ? dpCrewShortHtml(s) : ''}
           ${wide ? `<div class="dp-shift-flags">${i.saved ? '<span class="dp-flag is-ok">✓ im Tagebuch</span>' : ''}${i.savedChange ? '<span class="dp-flag is-warn">⚠︎ weicht ab</span>' : ''}${tdpWarn ? '<span class="dp-flag is-crit">⚠ Fahrer:in fehlt</span>' : ''}</div>` : `
@@ -11911,7 +11924,7 @@ function renderDpDetail() {
     <div class="dpd-head">
       ${shiftCodeHtml(a)}
       <div class="dpd-head-t">
-        <h2>${escHtml(s.summary || 'Dienst')}</h2>
+        <h2>${escHtml(dpShiftTitle(s) || 'Dienst')}</h2>
         <span>${escHtml(day)} · ${escHtml(dpFormatTime(s.start))}–${escHtml(dpFormatTime(s.end))} · ${escHtml(dpDuration(s.start, s.end))}</span>
       </div>
       ${i.chg ? `<span class="dp-chg-badge is-${i.chg.type}">${i.chg.type === 'added' ? 'Neu' : 'Geändert'}</span>` : ''}
@@ -12119,6 +12132,8 @@ function planValuesFromShift(shift) {
 
 function importShiftToService(shift) {
   const v = planValuesFromShift(shift);
+  const veh = dpShiftVehicle(shift); // Nummer aus dem Tagesdienstplan, falls schon da
+  if (veh) v.vehicle = veh;
   const dup = state.services.find((x) => (shift.uid && x.dpUid === shift.uid) || (x.startAt === v.startAt && (x.vehicle || '') === v.vehicle));
   if (dup && !confirm('Dieser Dienst ist bereits im Tagebuch. Trotzdem nochmal anlegen?')) {
     selectedServiceId = dup.id;
@@ -15724,6 +15739,11 @@ function buildFeedIcs() {
   // Ort → Dienststellen-ID, damit der Worker auch bei geplanten Diensten den Tagesdienstplan verlinken kann
   const locs = new Set([...(state.dienststellen || []).map((d) => d.name), ...state.services.map((x) => x.location), ...((readIcsCache() || {}).shifts || []).flatMap((sh) => [sh.location, sh.abteilung])].filter(Boolean));
   for (const l of locs) { const d = findAbteilung({ location: l }); if (d && d.deptId) out.push(`X-ETB-DEPT:${encodeURIComponent(l.trim().toLowerCase())}=${encodeURIComponent(d.deptId)}`); }
+  // geplante Dienste (noch nicht im Tagebuch): Fahrzeug aus dem Tagesdienstplan als Titel – der Worker setzt es ein
+  for (const sh of futureIcsShifts((readIcsCache() || {}).shifts, new Date(Date.now() - 2 * 864e5))) {
+    const v = sh.uid && !findSavedServiceForShift(sh) && dpShiftVehicle(sh);
+    if (v) out.push(`X-ETB-VEH:${encodeURIComponent(sh.uid)}|${new Date(sh.start).getTime()}=${encodeURIComponent(v)}`);
+  }
   const one = (v) => String(v == null ? '' : v).replace(/\s*\r?\n\s*/g, ' / ').replace(/\s+/g, ' ').trim(); // jede Angabe genau eine Zeile
   // Ein Einsatz = ein Block, jede Angabe in einer eigenen Zeile (ohne Einrückung, die Kalender unterschiedlich darstellen)
   const incText = (i) => {

@@ -37,7 +37,7 @@ test('Dienstplan: Desktop mit Liste und Ansicht, mobil Karten wie bisher', async
     await expect(cards.first()).toHaveClass(/is-sel/);
     await expect(cards.first().locator('.btn-dp-import')).toHaveCount(0);
     await expect(cards.first().locator('.dp-flag.is-crit')).toHaveText('⚠ Fahrer:in fehlt');
-    await expect(detail.locator('h2')).toHaveText('RTW Tagdienst');
+    await expect(detail.locator('h2')).toHaveText('RTW 1611');
     await expect(detail.locator('.is-crew')).toContainText('Beispiel Anna');
     await expect(detail.locator('.pi-row')).toHaveCount(2);
     await expect(detail.locator('.btn-dp-import')).toBeVisible();
@@ -48,7 +48,7 @@ test('Dienstplan: Desktop mit Liste und Ansicht, mobil Karten wie bisher', async
     await expect(detail.locator('h2')).toHaveText('KTW Nachtdienst');
     await expect(detail).toContainText('noch kein Tagesdienstplan');
     await page.keyboard.press('ArrowUp');
-    await expect(detail.locator('h2')).toHaveText('RTW Tagdienst');
+    await expect(detail.locator('h2')).toHaveText('RTW 1611');
     await page.waitForTimeout(300);
     await page.screenshot({ path: test.info().outputPath('dp-split.png') });
   }
@@ -173,7 +173,7 @@ test('Dienstplan: Suche nach Funkname/Dienststelle/Person, Zeitraum; Liste zeigt
   await page.locator('#dp-to').fill(d);
   await page.locator('#dp-to').dispatchEvent('change');
   await expect(cards).toHaveCount(1);
-  await expect(cards.first().locator('.dp-shift-summary')).toHaveText('RTW Tagdienst');
+  await expect(cards.first().locator('.dp-shift-summary')).toHaveText('RTW 1611');
   noErrors(errors);
 });
 
@@ -192,5 +192,22 @@ test('Dienstplan: viele Dienste und ein großes Tagebuch bauen schnell auf', asy
     const t0 = performance.now(); renderDpShifts(readIcsCache().shifts, box); return performance.now() - t0;
   });
   expect(ms).toBeLessThan(1500);
+  noErrors(errors);
+});
+
+test('Dienstplan: Fahrzeugnummer aus dem Tagesdienstplan für noch nicht übernommene Dienste', async ({ page, isMobile }) => {
+  const errors = await openApp(page);
+  await withPlan(page); // Tagdienst morgen 06–18, du auf RTW 1611
+  await expect(page.locator('#dienstplan-container .dp-shift-summary').first()).toHaveText('RTW 1611');
+  const r = await page.evaluate(() => {
+    const s = readIcsCache().shifts;
+    return { v0: dpShiftVehicle(s[0]), v1: dpShiftVehicle(s[1]), feed: buildFeedIcs().includes(`X-ETB-VEH:a|${new Date(s[0].start).getTime()}=RTW%201611`) };
+  });
+  expect(r).toEqual({ v0: 'RTW 1611', v1: null, feed: true });
+  if (!isMobile) await expect(page.locator('#dp-detail h2')).toHaveText('RTW 1611');
+  // Übernehmen trägt die Nummer gleich als Fahrzeug ein
+  await page.evaluate(() => importShiftToService(readIcsCache().shifts[0]));
+  await expect(page.locator('#dialog-service')).toBeVisible();
+  expect(await page.evaluate(() => document.querySelector('#dialog-service input[id*="vehicle"], #dialog-service #svc-vehicle')?.value)).toBe('RTW 1611');
   noErrors(errors);
 });
