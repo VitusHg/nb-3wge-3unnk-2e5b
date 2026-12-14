@@ -6580,7 +6580,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 237;
+const APP_VERSION = 238;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   zugang: 'Anmeldung & Worker',

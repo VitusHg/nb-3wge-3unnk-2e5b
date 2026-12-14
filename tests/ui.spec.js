@@ -187,3 +187,17 @@ test('Anmeldung & Worker: Konto-Login und Dienstplan-Schlüssel an einer Stelle'
   await expect(sub.locator('#dp-worker-token')).toBeVisible();
   noErrors(errors);
 });
+
+test('NACA-Merkhilfe: alle Stufen bis 7 erreichbar, auch bei niedrigem Fenster', async ({ page, isMobile }) => {
+  if (!isMobile) await page.setViewportSize({ width: 1300, height: 650 });
+  const errors = await openApp(page);
+  await page.evaluate(() => openNacaInfo());
+  const rows = page.locator('#naca-info-body .naca-info-row');
+  await expect(rows).toHaveCount(8);
+  await rows.last().scrollIntoViewIfNeeded();
+  await expect(rows.last()).toBeInViewport();
+  // Liste wird nicht gestaucht (alles im Scrollbereich, nichts abgeschnitten)
+  const clipped = await page.evaluate(() => { const l = document.querySelector('.naca-info-list'); return l.scrollHeight - l.clientHeight; });
+  expect(clipped).toBeLessThanOrEqual(1);
+  noErrors(errors);
+});

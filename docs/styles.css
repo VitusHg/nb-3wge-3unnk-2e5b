@@ -2652,7 +2652,8 @@ div.hm-row { cursor: default; }
   display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0;
 }
 .naca-info-intro { font-size: 13px; color: var(--text2); margin: 0 0 10px; }
-.naca-info-list { background: var(--panel2); border-radius: var(--radius-lg); overflow: hidden; }
+.naca-info-list { background: var(--panel2); border-radius: var(--radius-lg); overflow: hidden; flex: none; }
+.naca-info-intro { flex: none; }
 .naca-info-row {
   display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 12px 14px; position: relative;
   background: none; border: none; color: var(--text); font: inherit; text-align: left; cursor: pointer;
