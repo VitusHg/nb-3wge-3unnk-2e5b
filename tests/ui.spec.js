@@ -253,3 +253,38 @@ test('Worker-Stand: alter Worker → „Bitte Worker aktualisieren“, aktueller
   await expect(page.locator('#settings-sub #worker-outdated')).toHaveCount(0);
   noErrors(errors);
 });
+
+test('Statistik: Stichwort, PZC, Altersgruppe und Heatmap-Zelle zeigen die Einsätze; Teilen als Bild', async ({ page }) => {
+  const st = require('./bigdata').bigState();
+  st.services[0].incidents[0].pzc = { diag: '23', age: 34 };
+  const errors = await openApp(page, st);
+  await page.evaluate(() => switchTab('statistik'));
+  const dlg = page.locator('#dialog-colleague');
+  const check = async (sel, title) => {
+    await page.locator(sel).first().click();
+    await expect(dlg).toBeVisible();
+    await expect(page.locator('#colleague-title')).toHaveText(title);
+    await expect(dlg.locator('.cp-svc').first()).toBeVisible();
+    await page.evaluate(() => closeDialog('dialog-colleague'));
+    await expect(dlg).toBeHidden();
+  };
+  await check('#stats-container .sx-pod[data-sinc^="kw:"]', 'Stichwort');
+  await check('#stats-container [data-sinc^="pzc:"]', 'PZC');
+  await check('#stats-container .sx-age-col[data-sinc]', 'Altersgruppe');
+  await check('#stats-container .sx-hm-c[data-sinc]', 'Wann ist was los?');
+  // Jahresvergleich Monat für Monat
+  await expect(page.locator('#stats-container .sx-ym-col')).toHaveCount(12);
+  // Teilen: Vorschau und Inhaltsauswahl
+  await page.locator('#btn-stats-share').click();
+  const ov = page.locator('.stats-share-ov');
+  await expect(ov.locator('canvas.share-img')).toBeVisible();
+  const w0 = await ov.locator('canvas.share-img').evaluate((c) => c.height);
+  await ov.locator('[data-fmt="square"]').click();
+  expect(await ov.locator('canvas.share-img').evaluate((c) => c.height)).toBeLessThan(w0);
+  await ov.locator('[data-opt="age"]').click();
+  await expect(ov.locator('[data-opt="age"]')).toHaveAttribute('aria-pressed', 'true');
+  const html = await page.evaluate(() => statsPrintHtml(statsShareData));
+  expect(html).toContain('Top-Stichwörter');
+  expect(html).not.toContain('Beispiel Anna');
+  noErrors(errors);
+});

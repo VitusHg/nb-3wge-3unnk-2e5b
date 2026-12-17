@@ -5393,3 +5393,23 @@ a.press-view.media-link .press-st { flex: 1; min-width: 0; }
 .si-head span { color: var(--text2); font-size: 13px; }
 .si-head .naca-badge { width: 44px; height: 44px; font-size: 20px; flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 12px; }
 .si-ic { width: 44px; height: 44px; flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 12px; background: var(--fill); font-size: 22px; }
+
+/* Statistik: weitere antippbare Bereiche */
+.sx-pod[data-sinc], .sx-rest li[data-sinc], .sx-age-col.is-link, .sx-hm-c[data-sinc] { cursor: pointer; }
+@media (hover: hover) { .sx-rest li[data-sinc]:hover { background: var(--fill); border-radius: 8px; } .sx-hm-c[data-sinc]:hover { outline: 2px solid var(--mc); outline-offset: -2px; } .sx-age-col.is-link:hover .sx-age-bar { filter: brightness(1.12); } }
+
+/* Jahresvergleich Monat für Monat */
+.sx-ym { display: grid; grid-template-columns: repeat(12, 1fr); gap: 4px; height: 96px; margin: 14px 0 6px; align-items: end; }
+.sx-ym-col { display: flex; flex-direction: column; align-items: center; height: 100%; min-width: 0; }
+.sx-ym-col small { font-size: 10px; color: var(--text2); margin-top: 3px; }
+.sx-ym-col.is-now small { color: var(--text); font-weight: 700; }
+.sx-ym-bars { flex: 1; width: 100%; display: flex; align-items: flex-end; justify-content: center; gap: 2px; }
+.sx-ym-bars span { width: 42%; max-width: 12px; border-radius: 3px 3px 1px 1px; }
+.sx-ym-c { background: var(--mc, #64d2ff); }
+.sx-ym-p { background: color-mix(in srgb, var(--text2) 45%, transparent); }
+.sx-ym-leg { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--text2); align-items: center; }
+.sx-ym-leg i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+.sx-ym-sum { margin-left: auto; }
+.sx-tool-wide { grid-column: 1 / -1; }
+.share-foot { display: flex; gap: 10px; }
+.share-foot > button { flex: 1; }

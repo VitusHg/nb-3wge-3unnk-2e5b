@@ -307,6 +307,8 @@ let selectedServiceId = null;
 let statsFromDate = null;
 let statsPlaceIncidents = [];
 let statsCmpMode = 'year';
+let statsShareData = null; // Summen für „Statistik teilen“
+let statsMonthCmp = null; // Einsätze je Monat (dieses Jahr / Vorjahr) für „Statistik teilen“
 let statsToDate = null;
 let statsVehicles = [];
 let statsLocations = [];
@@ -4538,19 +4540,217 @@ function printKostenersatz(y, m, mark) {
 }
 
 
+// ── Statistik teilen: Bild (Formate wie beim Einsatz) oder PDF über den Druckdialog ──
+// Nur Summen und Ranglisten; keine einzelnen Einsätze, keine PZC-Diagnosen, keine Namen.
+const STATS_SHARE_KEY = 'etb_stats_share';
+const STATS_SHARE_FIELDS = [['kpi', 'Kennzahlen'], ['kw', 'Top-Stichwörter'], ['year', 'Jahresvergleich'], ['naca', 'NACA-Verteilung'], ['kz', 'Einsatzart & Kennzahl'], ['veh', 'Fahrzeuge'], ['age', 'Altersgruppen']];
+const STATS_SHARE_DEFAULT = { fmt: 'story', theme: 'night', kpi: true, kw: true, year: true, naca: true, kz: false, veh: false, age: false };
+function statsShareOpts() { let o = {}; try { o = JSON.parse(lsGet(STATS_SHARE_KEY) || '{}') || {}; } catch (_) { /* Standard */ } return { ...STATS_SHARE_DEFAULT, ...o }; }
+
+function statsShareCanvas(d, o) {
+  const [, W, H] = SHARE_FORMATS[o.fmt] || SHARE_FORMATS.story;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  const th = SHARE_THEMES[o.theme === 'auto' ? 'red' : o.theme] || SHARE_THEMES.night;
+  const light = th.fg !== '#fff';
+  const fg = th.fg, fg2 = light ? 'rgba(0,0,0,.62)' : 'rgba(255,255,255,.78)', boxBg = light ? 'rgba(0,0,0,.05)' : 'rgba(255,255,255,.08)';
+  const acc = light ? '#d0262f' : '#ff6b62';
+  const FONT = '-apple-system, "SF Pro Display", system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+  const bg = g.createLinearGradient(0, 0, W * 0.4, H); bg.addColorStop(0, th.bg[0]); bg.addColorStop(1, th.bg[1]);
+  g.fillStyle = bg; g.fillRect(0, 0, W, H);
+  const glow = g.createRadialGradient(W * 0.85, H * 0.08, 10, W * 0.85, H * 0.08, W * 0.8); glow.addColorStop(0, th.glow); glow.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = glow; g.fillRect(0, 0, W, H);
+  const P = 72, CW = W - 2 * P;
+  const font = (w, px) => { g.font = `${w} ${px}px ${FONT}`; };
+  const rr = (x, y, w, h, r) => { g.beginPath(); g.roundRect ? g.roundRect(x, y, w, h, r) : g.rect(x, y, w, h); };
+  const fit = (t, max) => { t = String(t); if (g.measureText(t).width <= max) return t; while (t.length > 1 && g.measureText(t + '…').width > max) t = t.slice(0, -1); return t + '…'; };
+  let y = P + 10;
+  g.fillStyle = fg2; font(600, 30); g.fillText('MEINE EINSATZSTATISTIK', P, y + 30);
+  y += 48; g.fillStyle = fg; font(800, 58); g.fillText(fit(d.period, CW), P, y + 56);
+  y += 78; if (d.filterN) { g.fillStyle = fg2; font(500, 28); g.fillText(`mit ${d.filterN} Filter${d.filterN === 1 ? '' : 'n'}`, P, y + 26); y += 40; }
+  y += 20;
+  const bottom = H - P - 50;
+  const blocks = [];
+  if (o.kpi) blocks.push([260, (y0) => {
+    const tiles = [[d.inc, 'Einsätze'], [d.svc, 'Dienste'], [d.hours, 'Stunden'], [d.lights + ' %', 'Blaulicht'], [String(Math.round(d.perSvc * 10) / 10).replace('.', ','), 'pro Dienst'], [d.nights, 'Nachtdienste']];
+    const tw = (CW - 2 * 20) / 3, thh = 120;
+    tiles.forEach(([v, l], i) => {
+      const x = P + (i % 3) * (tw + 20), yy = y0 + Math.floor(i / 3) * (thh + 20);
+      g.fillStyle = boxBg; rr(x, yy, tw, thh, 24); g.fill();
+      g.fillStyle = fg; font(800, 50); g.fillText(fit(v, tw - 40), x + 22, yy + 62);
+      g.fillStyle = fg2; font(500, 26); g.fillText(l, x + 22, yy + 100);
+    });
+  }]);
+  const head = (t, y0) => { g.fillStyle = fg; font(700, 34); g.fillText(t, P, y0 + 32); return y0 + 54; };
+  const bars = (items, y0, col) => {
+    const max = Math.max(1, ...items.map(([, n]) => n));
+    items.forEach(([l, n], i) => {
+      const yy = y0 + i * 54;
+      g.fillStyle = fg; font(600, 28); g.fillText(fit(l, CW * 0.46), P, yy + 30);
+      const bx = P + CW * 0.5, bw = CW * 0.4;
+      g.fillStyle = boxBg; rr(bx, yy + 8, bw, 26, 13); g.fill();
+      g.fillStyle = col; rr(bx, yy + 8, Math.max(26, (n / max) * bw), 26, 13); g.fill();
+      g.fillStyle = fg; font(700, 28); g.textAlign = 'right'; g.fillText(String(n), P + CW, yy + 31); g.textAlign = 'left';
+    });
+  };
+  if (o.kw && d.kw.length) blocks.push([54 + d.kw.length * 54 + 10, (y0) => bars(d.kw, head('🚨 Top-Stichwörter', y0), acc)]);
+  const m = d.months;
+  if (o.year && m && (m.cur.some(Boolean) || m.prev.some(Boolean))) blocks.push([300, (y0) => {
+    const sum = (a) => a.reduce((x, z) => x + z, 0);
+    const yy = head(`📈 ${m.y} vs. ${m.y - 1}`, y0);
+    // Legende rechts: ■ dieses Jahr (Summe) ■ Vorjahr (ganzes Jahr)
+    font(600, 26);
+    const l1 = `${m.y}: ${sum(m.cur)}`, l2 = `${m.y - 1}: ${sum(m.prev)}`;
+    let lx = P + CW - g.measureText(l2).width;
+    g.fillStyle = fg2; g.fillText(l2, lx, y0 + 30); lx -= 30; g.fillStyle = light ? 'rgba(0,0,0,.2)' : 'rgba(255,255,255,.28)'; rr(lx, y0 + 10, 20, 20, 5); g.fill();
+    lx -= 24 + g.measureText(l1).width; g.fillStyle = fg2; g.fillText(l1, lx, y0 + 30); lx -= 30; g.fillStyle = acc; rr(lx, y0 + 10, 20, 20, 5); g.fill();
+    const max = Math.max(1, ...m.cur, ...m.prev), ch = 170, cw = CW / 12;
+    'JFMAMJJASOND'.split('').forEach((mn, i) => {
+      const x = P + i * cw + cw * 0.12, bw = cw * 0.36;
+      const hp = (m.prev[i] / max) * ch, hc = i > m.now ? 0 : (m.cur[i] / max) * ch;
+      g.fillStyle = light ? 'rgba(0,0,0,.2)' : 'rgba(255,255,255,.28)'; rr(x, yy + ch - hp, bw, Math.max(hp, 2), 6); g.fill();
+      g.fillStyle = acc; rr(x + bw + 4, yy + ch - hc, bw, Math.max(hc, 2), 6); g.fill();
+      g.fillStyle = i === m.now ? fg : fg2; font(i === m.now ? 700 : 500, 24); g.textAlign = 'center'; g.fillText(mn, x + bw + 2, yy + ch + 34); g.textAlign = 'left';
+    });
+  }]);
+  if (o.naca && d.naca.some(Boolean)) blocks.push([290, (y0) => {
+    const yy = head('🩺 NACA-Verteilung', y0);
+    const NC = ['#8e8e93', '#30d158', '#a4d65e', '#ffd60a', '#ff9f0a', '#ff453a', '#d0262f', '#5e5ce6'];
+    const max = Math.max(1, ...d.naca), ch = 150, cw = CW / 8;
+    d.naca.forEach((n, i) => {
+      const x = P + i * cw + cw * 0.18, bw = cw * 0.64, h = (n / max) * ch;
+      g.fillStyle = NC[i]; rr(x, yy + 30 + ch - h, bw, Math.max(h, 3), 8); g.fill();
+      g.textAlign = 'center'; g.fillStyle = fg; font(700, 26); if (n) g.fillText(String(n), x + bw / 2, yy + 22 + ch - h);
+      g.fillStyle = fg2; font(600, 26); g.fillText(String(i), x + bw / 2, yy + ch + 64); g.textAlign = 'left';
+    });
+  }]);
+  if (o.kz && (d.ea.length || d.kz.length)) {
+    if (d.ea.length) blocks.push([54 + d.ea.length * 54 + 10, (y0) => bars(d.ea, head('🧭 Einsatzart', y0), '#0a84ff')]);
+    if (d.kz.length) blocks.push([54 + d.kz.length * 54 + 10, (y0) => bars(d.kz, head('📊 Statistikkennzahl', y0), '#30d158')]);
+  }
+  if (o.veh && d.vehicles.length) blocks.push([54 + d.vehicles.length * 54 + 10, (y0) => bars(d.vehicles, head('🚑 Fahrzeuge', y0), '#64d2ff')]);
+  if (o.age && d.ages.some(([, n]) => n)) blocks.push([54 + 5 * 54 + 10, (y0) => bars(d.ages.map(([l, n]) => [l + ' Jahre', n]), head('👤 Altersgruppen', y0), '#bf5af2')]);
+  let dropped = 0;
+  blocks.forEach(([h, draw]) => { if (y + h > bottom) { dropped++; return; } draw(y); y += h + 28; });
+  g.fillStyle = fg2; font(600, 26); g.fillText('Einsatztagebuch', P, H - P + 6);
+  c.dataset.dropped = String(dropped);
+  return c;
+}
+
+function statsPrintHtml(d) {
+  const tr = (rows) => rows.map(([l, n]) => `<tr><td>${escHtml(String(l))}</td><td>${escHtml(String(n))}</td></tr>`).join('');
+  const sec = (t, rows, h2 = 'Anzahl') => (rows.length ? `<h2>${escHtml(t)}</h2><table><thead><tr><th></th><th>${h2}</th></tr></thead><tbody>${tr(rows)}</tbody></table>` : '');
+  const m = d.months;
+  const MN = ['Jänner', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+  return `<h1>Einsatzstatistik</h1><p>${escHtml(d.period)}${d.filterN ? ` · mit ${d.filterN} Filter${d.filterN === 1 ? '' : 'n'}` : ''} · erstellt am ${new Date().toLocaleDateString('de-AT')}</p>
+    ${sec('Kennzahlen', [['Einsätze', d.inc], ['Dienste', d.svc], ['Stunden', d.hours], ['Blaulicht', d.lights + ' %'], ['Einsätze pro Dienst', String(Math.round(d.perSvc * 10) / 10).replace('.', ',')], ['Nachtdienste', d.nights]], 'Wert')}
+    ${m ? `<h2>Einsätze je Monat</h2><table><thead><tr><th></th><th>${m.y}</th><th>${m.y - 1}</th></tr></thead><tbody>${MN.map((n, i) => `<tr><td>${n}</td><td>${i > m.now ? '' : m.cur[i]}</td><td>${m.prev[i]}</td></tr>`).join('')}</tbody><tfoot><tr><td>Summe</td><td>${m.cur.reduce((a, b) => a + b, 0)}</td><td>${m.prev.reduce((a, b) => a + b, 0)}</td></tr></tfoot></table>` : ''}
+    ${sec('Top-Stichwörter', d.kw)}
+    ${sec('NACA', d.naca.map((n, i) => [`NACA ${i} – ${NACA_LABELS[i] || ''}`, n]).filter(([, n]) => n))}
+    ${sec('Einsatzart', d.ea)}${sec('Statistikkennzahl', d.kz)}${sec('Fahrzeuge', d.vehicles, 'Dienste')}
+    ${sec('Altersgruppen', d.ages.filter(([, n]) => n).map(([l, n]) => [l + ' Jahre', n]))}
+    <p>Einsatztagebuch – nur Summen, keine einzelnen Einsätze.</p>`;
+}
+function printStats(d) {
+  let area = document.getElementById('print-area');
+  if (!area) { area = document.createElement('div'); area.id = 'print-area'; document.body.appendChild(area); }
+  area.innerHTML = statsPrintHtml(d);
+  document.body.classList.add('printing');
+  const done = () => { document.body.classList.remove('printing'); window.removeEventListener('afterprint', done); };
+  window.addEventListener('afterprint', done);
+  setTimeout(() => window.print(), 60);
+}
+
+function openStatsShare() {
+  const d = statsShareData;
+  if (!d) return;
+  let o = statsShareOpts();
+  document.querySelectorAll('.share-ov').forEach((x) => x.remove());
+  const ov = document.createElement('div');
+  ov.className = 'dialog-overlay lp-ov share-ov stats-share-ov'; ov.style.zIndex = '2300';
+  const has = { kpi: true, kw: d.kw.length > 0, year: !!(d.months && (d.months.cur.some(Boolean) || d.months.prev.some(Boolean))), naca: d.naca.some(Boolean), kz: d.ea.length + d.kz.length > 0, veh: d.vehicles.length > 0, age: d.ages.some(([, n]) => n) };
+  const tog = ([k, l]) => (has[k] ? `<button type="button" class="share-tog${o[k] ? ' is-on' : ''}" data-opt="${k}" aria-pressed="${!!o[k]}">${o[k] ? '✓ ' : ''}${escHtml(l)}</button>` : '');
+  ov.innerHTML = `<div class="dialog-box lp-box share-box" style="--mc:#64d2ff">
+    <div class="lp-head"><span class="lp-ic">📤</span><div class="lp-head-t"><h3>Statistik teilen</h3><span>${escHtml(d.period)}</span></div><button class="dialog-close lp-x" aria-label="Schließen">✕</button></div>
+    <div class="dialog-body share-body">
+      <div class="share-prev"><div class="share-canvas"></div><p class="share-fit" hidden></p></div>
+      <div class="share-opts">
+        <div class="seg-control share-fmt" role="tablist" style="grid-template-columns:repeat(3,1fr)">${Object.entries(SHARE_FORMATS).map(([k2, [l]]) => `<button type="button" data-fmt="${k2}" class="${o.fmt === k2 ? 'active' : ''}">${l}</button>`).join('')}</div>
+        <div class="share-themes">${Object.entries(SHARE_THEMES).filter(([k2]) => k2 !== 'auto').map(([k2, tt]) => `<button type="button" class="share-theme${o.theme === k2 ? ' is-on' : ''}" data-theme="${k2}" title="${tt.label}" aria-label="Stil ${tt.label}" style="background:linear-gradient(135deg,${tt.bg[0]},${tt.bg[1]})"></button>`).join('')}<span class="share-theme-l">${escHtml((SHARE_THEMES[o.theme] || {}).label || '')}</span></div>
+        <div class="share-sec">Inhalt</div>
+        <div class="share-togs">${STATS_SHARE_FIELDS.map(tog).join('')}</div>
+        <p class="share-hint">Es kommen nur Summen aufs Bild – keine einzelnen Einsätze, keine Diagnosen, keine Namen.</p>
+      </div>
+    </div>
+    <div class="dialog-footer share-foot"><button type="button" class="btn-secondary" id="stats-pdf">PDF / Drucken</button><button type="button" class="btn-primary" id="share-go">Bild teilen</button></div>
+  </div>`;
+  document.body.appendChild(ov);
+  const holder = ov.querySelector('.share-canvas');
+  let canvas = null;
+  const draw = () => {
+    canvas = statsShareCanvas(d, o); canvas.className = 'share-img'; holder.replaceChildren(canvas);
+    const n = +canvas.dataset.dropped, fitEl = ov.querySelector('.share-fit');
+    fitEl.hidden = !n; fitEl.textContent = n ? `Nicht alles passt aufs Bild – ${n === 1 ? 'ein Baustein fehlt' : n + ' Bausteine fehlen'}. Format „Story“ bietet mehr Platz.` : '';
+  };
+  const save = () => { const out = { fmt: o.fmt, theme: o.theme }; STATS_SHARE_FIELDS.forEach(([k]) => { out[k] = !!o[k]; }); lsSet(STATS_SHARE_KEY, JSON.stringify(out)); };
+  draw();
+  ov.querySelectorAll('[data-opt]').forEach((b) => b.addEventListener('click', () => {
+    const k = b.dataset.opt; o[k] = !o[k];
+    b.classList.toggle('is-on', o[k]); b.setAttribute('aria-pressed', String(o[k]));
+    b.textContent = (o[k] ? '✓ ' : '') + STATS_SHARE_FIELDS.find((f) => f[0] === k)[1];
+    save(); draw();
+  }));
+  ov.querySelectorAll('[data-fmt]').forEach((b) => b.addEventListener('click', () => { o.fmt = b.dataset.fmt; ov.querySelectorAll('[data-fmt]').forEach((x) => x.classList.toggle('active', x === b)); save(); draw(); }));
+  ov.querySelectorAll('[data-theme]').forEach((b) => b.addEventListener('click', () => {
+    o.theme = b.dataset.theme; ov.querySelectorAll('[data-theme]').forEach((x) => x.classList.toggle('is-on', x === b));
+    ov.querySelector('.share-theme-l').textContent = SHARE_THEMES[o.theme].label; save(); draw();
+  }));
+  const close = () => { ov.classList.add('closing'); setTimeout(() => ov.remove(), 200); };
+  ov.querySelector('.lp-x').onclick = close;
+  ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
+  ov.querySelector('#stats-pdf').onclick = () => printStats(d);
+  ov.querySelector('#share-go').onclick = async () => {
+    let blob;
+    try { blob = await canvasPng(canvas); } catch (_) { toast('Bild konnte nicht erstellt werden.', 'error'); return; }
+    if (await saveFile(blob, `einsatzstatistik-${new Date().toISOString().slice(0, 10)}.png`, 'Statistik')) close();
+  };
+}
+
 // ── Statistik: Antippen von NACA / Einsatzart / Statistikkennzahl → Liste der Einsätze ──
 let statsIncRows = null, statsIncFiltered = false;
 const STATS_INC_FIELDS = {
   naca: { title: 'NACA', label: (c) => `NACA ${c} – ${NACA_LABELS[+c] || ''}`, match: (i, c) => String(parseInt(i.naca, 10)) === String(c) },
-  einsatzart: { title: 'Einsatzart', label: (c) => kennzahlLabel(EINSATZART_MAP, c), match: (i, c) => String(i.einsatzart || '') === String(c) },
-  statKz: { title: 'Statistikkennzahl', label: (c) => kennzahlLabel(STATKZ_MAP, c), match: (i, c) => String(i.statKz || '') === String(c) },
+  einsatzart: { title: 'Einsatzart', icon: '🧭', label: (c) => kennzahlLabel(EINSATZART_MAP, c), match: (i, c) => String(i.einsatzart || '') === String(c) },
+  statKz: { title: 'Statistikkennzahl', icon: '📊', label: (c) => kennzahlLabel(STATKZ_MAP, c), match: (i, c) => String(i.statKz || '') === String(c) },
+  kw: { title: 'Stichwort', icon: '🚨', label: (c) => c, match: (i, c) => (i.alarmCode || '-') === c },
+  pzc: { title: 'PZC', icon: '🏥', label: (c) => c + (pzcDiagnosis(c) ? ' – ' + pzcDiagnosis(c) : ''), match: (i, c) => !!i.pzc && i.pzc.diag === c },
+  age: {
+    title: 'Altersgruppe', icon: '👤',
+    label: (c) => { const [lo, hi] = c.split('-').map(Number); return hi >= 200 ? `${lo}+ Jahre` : `${lo}–${hi} Jahre`; },
+    match: (i, c) => { const a = String((i.pzc || {}).age ?? '').trim(); if (!/^\d{1,3}$/.test(a)) return false; const [lo, hi] = c.split('-').map(Number); return +a >= lo && +a <= hi; },
+  },
+  when: {
+    title: 'Wann ist was los?', icon: '🕒',
+    label: (c) => { const [d, h] = c.split('-').map(Number); const hh = (x) => String(x * 3).padStart(2, '0'); return `${WEEKDAY_LONG[(d + 1) % 7]}, ${hh(h)}–${hh(h + 1)} Uhr`; },
+    match: (i, c, svc) => { const sl = statsIncSlot(i, svc); return !!sl && sl.join('-') === c; },
+  },
 };
+/** Wochentag (0 = Mo) und 3-Stunden-Block eines Einsatzes – Alarmzeit, sonst Anlage, sonst Dienstbeginn. */
+function statsIncSlot(inc, svc) {
+  const a = parseLocalDt(svc.startAt), e = parseLocalDt(svc.endAt);
+  let c = inc.createdAt ? new Date(inc.createdAt) : null;
+  const al = (inc.times || {}).erhalten || (inc.times || {}).anfahrt;
+  if (al && a) { c = new Date(a); c.setHours(+al.slice(0, 2), +al.slice(3), 0, 0); if (c < a) c = new Date(c.getTime() + 864e5); }
+  if (!c || !a || !e || c < a || c > new Date(e.getTime() + 2 * 3600e3)) c = a; // keine plausible Uhrzeit → Dienstbeginn
+  if (!c) return null;
+  return [(c.getDay() + 6) % 7, Math.floor(c.getHours() / 3)];
+}
 function openStatsIncidents(field, code) {
   const f = STATS_INC_FIELDS[field];
   const box = document.getElementById('colleague-body');
   if (!f || !box) return;
   const scope = statsIncRows || state.services.flatMap((svc) => (svc.incidents || []).map((inc) => ({ inc, svc })));
-  const rows = scope.filter(({ inc }) => f.match(inc, code))
+  const rows = scope.filter(({ inc, svc }) => f.match(inc, code, svc))
     .sort((a, b) => `${b.svc.startAt || ''}|${b.inc.createdAt || ''}`.localeCompare(`${a.svc.startAt || ''}|${a.inc.createdAt || ''}`));
   const incs = rows.map((x) => x.inc);
   const lights = incs.filter((i) => i.lights).length;
@@ -4562,7 +4762,7 @@ function openStatsIncidents(field, code) {
   document.getElementById('colleague-title').textContent = f.title;
   const eb = document.getElementById('colleague-edit'); if (eb) eb.hidden = true;
   box.innerHTML = `<div class="si-head">
-      ${field === 'naca' ? `<span class="naca-badge naca-${escHtml(code)}">${escHtml(code)}</span>` : `<span class="si-ic">${field === 'einsatzart' ? '🧭' : '📊'}</span>`}
+      ${field === 'naca' ? `<span class="naca-badge naca-${escHtml(code)}">${escHtml(code)}</span>` : `<span class="si-ic">${f.icon || '📊'}</span>`}
       <div><h3>${escHtml(f.label(code))}</h3><span>${rows.length} Einsätze${filtered ? ' · mit Statistik-Filter' : ''}</span></div>
     </div>
     <div class="cp-tiles">
@@ -4600,13 +4800,13 @@ function showListPopup(title, items, meta = {}) {
   const total = items.reduce((n, [, c]) => n + c, 0);
   const max = items.length ? items[0][1] : 1;
   const medal = ['🥇', '🥈', '🥉'];
-  const row = ([label, count, code], i) => `<li class="lp-row${i < 3 ? ' is-top' : ''}" style="--i:${Math.min(i, 12)}" data-q="${escHtml(String(label).toLowerCase())}"${meta.incField && code ? ` data-sinc="${escHtml(meta.incField + ':' + code)}"` : ''}${meta.colleague ? ` data-colleague="${escHtml(String(label))}"` : ''}${meta.vehicle ? ` data-vehicle="${escHtml(String(label))}"` : ''}${meta.place ? ` data-place="${escHtml(String(label))}"` : ''}${meta.station ? ` data-station="${escHtml(String(label))}"` : ''}>
+  const row = ([label, count, code0], i) => { const code = code0 != null ? code0 : (meta.incByLabel && label !== '-' ? label : null); return `<li class="lp-row${i < 3 ? ' is-top' : ''}" style="--i:${Math.min(i, 12)}" data-q="${escHtml(String(label).toLowerCase())}"${meta.incField && code ? ` data-sinc="${escHtml(meta.incField + ':' + code)}"` : ''}${meta.colleague ? ` data-colleague="${escHtml(String(label))}"` : ''}${meta.vehicle ? ` data-vehicle="${escHtml(String(label))}"` : ''}${meta.place ? ` data-place="${escHtml(String(label))}"` : ''}${meta.station ? ` data-station="${escHtml(String(label))}"` : ''}>
       <span class="lp-n"${i < 8 && items.length > 1 ? ` style="--pc:${PIE_COLORS[i % PIE_COLORS.length]}"` : ''}>${i < 3 ? medal[i] : i + 1}</span>
       ${meta.lead ? meta.lead(label) : ''}
       <span class="lp-main"><span class="lp-l">${escHtml(String(label))}</span>
         <span class="lp-bar"><span style="width:${Math.max(4, Math.round((count / max) * 100))}%"></span></span></span>
       <span class="lp-c"><b>${count}</b><small>${total ? Math.round((count / total) * 100) : 0} %</small></span>
-    </li>`;
+    </li>`; };
   const ov = document.createElement('div');
   ov.className = 'dialog-overlay lp-ov';
   ov.style.zIndex = '2000';
@@ -4691,6 +4891,32 @@ function renderStats() {
     return { label: `${now.getFullYear()} bis heute`, prevLabel: `${now.getFullYear() - 1} bis ${pb.toLocaleDateString('de-AT', { day: 'numeric', month: 'numeric' })}`, cur: [a, now], prev: [pa, pb] };
   })();
   const cmpCur = aggPeriod(...cmpPeriods.cur), cmpPrev = aggPeriod(...cmpPeriods.prev);
+  // Jahresvergleich Monat für Monat: Einsätze dieses Jahr gegen das Vorjahr (gleiche Filter)
+  const cmpMonths = (() => {
+    if (fromD || statsCmpMode !== 'year') return null;
+    const y = new Date().getFullYear();
+    const cur = Array(12).fill(0), prev = Array(12).fill(0);
+    state.services.forEach((x) => {
+      const d = parseLocalDt(x.startAt);
+      if (!d || (d.getFullYear() !== y && d.getFullYear() !== y - 1) || !svcMatch(x)) return;
+      const n = (x.incidents || []).filter(incFilter).length;
+      (d.getFullYear() === y ? cur : prev)[d.getMonth()] += n;
+    });
+    return { y, cur, prev, now: new Date().getMonth() };
+  })();
+  statsMonthCmp = cmpMonths;
+  const cmpMonthsHtml = (() => {
+    if (!cmpMonths || (!cmpMonths.cur.some(Boolean) && !cmpMonths.prev.some(Boolean))) return '';
+    const { y, cur, prev, now } = cmpMonths;
+    const max = Math.max(1, ...cur, ...prev);
+    const MN = ['J', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
+    const h = (v) => (v ? Math.max(4, Math.round((v / max) * 100)) : 0);
+    return `<div class="sx-ym" aria-label="Einsätze je Monat ${y} und ${y - 1}">
+      ${MN.map((m, i) => `<div class="sx-ym-col${i === now ? ' is-now' : ''}" title="${new Date(y, i, 1).toLocaleDateString('de-AT', { month: 'long' })}: ${cur[i]} (${y}) · ${prev[i]} (${y - 1})">
+        <div class="sx-ym-bars"><span class="sx-ym-p" style="height:${h(prev[i])}%"></span><span class="sx-ym-c" style="height:${i > now ? 0 : h(cur[i])}%"></span></div><small>${m}</small></div>`).join('')}
+    </div>
+    <div class="sx-ym-leg"><span><i class="sx-ym-c"></i>${y}</span><span><i class="sx-ym-p"></i>${y - 1}</span><span class="sx-ym-sum">Ganzes Jahr ${y - 1}: <b>${prev.reduce((a, b) => a + b, 0)}</b></span></div>`;
+  })();
   const deltaHtml = (c, p, { pts = false } = {}) => {
     if (c === null || p === null || (!p && !c)) return '';
     if (pts) { const d = Math.round(c - p); return `<span class="sx-delta ${d > 0 ? 'is-up' : d < 0 ? 'is-down' : ''}">${d > 0 ? '+' : ''}${d} %-P.</span>`; }
@@ -4708,10 +4934,11 @@ function renderStats() {
       ${cmpRow('pro Dienst', cmpCur.perSvc, cmpPrev.perSvc, cmpFmt1)}
       ${cmpRow('Blaulicht', cmpCur.lights, cmpPrev.lights, (v) => Math.round(v) + ' %', { pts: true })}
       ${cmpRow('Nachtdienste', cmpCur.nights, cmpPrev.nights, String)}
-    </tbody></table>`;
+    </tbody></table>${cmpMonthsHtml}`;
   const statsToolsHtml = `<div class="sx-tools">
       <button type="button" class="sx-tool" id="btn-place-map"><span>🗺️</span><b>Einsatzorte</b><small>Karte aller Start- und Zielorte</small></button>
       <button type="button" class="sx-tool" id="btn-kostenersatz"><span>💶</span><b>Kostenersatz</b><small>Formular vom eigenen Worker</small></button>
+      <button type="button" class="sx-tool sx-tool-wide" id="btn-stats-share"><span>📤</span><b>Statistik teilen</b><small>Als Bild oder PDF – nur Zahlen, keine Patientendaten</small></button>
     </div>`;
   const totalInc = allInc.length;
   const nonSegSvcs = filteredSvcs.filter((s) => !s.isSeg);
@@ -4753,7 +4980,7 @@ function renderStats() {
   const allPzc = (() => {
     const map = {};
     allInc.forEach((i) => { const c = i.pzc && i.pzc.diag ? i.pzc.diag : null; if (c) map[c] = (map[c] || 0) + 1; });
-    return Object.entries(map).sort((a, b) => b[1] - a[1]).map(([code, n]) => [code + (pzcDiagnosis(code) ? ' - ' + pzcDiagnosis(code) : ''), n]);
+    return Object.entries(map).sort((a, b) => b[1] - a[1]).map(([code, n]) => [code + (pzcDiagnosis(code) ? ' - ' + pzcDiagnosis(code) : ''), n, code]);
   })();
   const pzcFilled = allInc.filter((i) => i.pzc && i.pzc.diag).length;
   const rankKennzahl = (field, map) => {
@@ -4786,6 +5013,29 @@ function renderStats() {
   const ageInfo = ages.length
     ? `<div class="naca-avg stats-age">Ø Patientenalter: <strong>${avgAge} Jahre</strong><span class="stats-age-range">${Math.min(...ages)}–${Math.max(...ages)} J. · ${ages.length} ${ages.length === 1 ? 'Einsatz' : 'Einsätze'}</span></div>`
     : '<div class="naca-avg stats-age">Ø Patientenalter: <strong>—</strong><span class="stats-age-range">kein Alter im PZC erfasst</span></div>';
+
+  // Zusammenfassung für „Statistik teilen“ (nur Summen – keine einzelnen Einsätze)
+  {
+    const nonSeg = filteredSvcs.filter((x) => !x.isSeg);
+    const naca = Array(8).fill(0);
+    allInc.forEach((i) => { const n = parseInt(i.naca, 10); if (n >= 0 && n <= 7) naca[n]++; });
+    const AG = [['0–17', 0, 17], ['18–39', 18, 39], ['40–64', 40, 64], ['65–79', 65, 79], ['80+', 80, 200]];
+    const fmtD = (d) => d.toLocaleDateString('de-AT', { day: 'numeric', month: 'numeric', year: 'numeric' });
+    const svcDates = filteredSvcs.map((x) => parseLocalDt(x.startAt)).filter(Boolean).sort((a, b) => a - b);
+    const period = fromD || toD ? `${fromD ? fmtD(fromD) : 'Beginn'} – ${toD ? fmtD(toD) : 'heute'}`
+      : svcDates.length ? `${fmtD(svcDates[0])} – ${fmtD(svcDates[svcDates.length - 1])}` : 'Gesamt';
+    const filterN = statsVehicles.length + statsLocations.length + statsColleagues.length + statsKeywords.length + statsPzcs.length + statsNacaValues.length + statsEinsatzarten.length + statsStatKz.length;
+    statsShareData = {
+      period, filterN, inc: allInc.length, svc: nonSeg.length, hours: Math.round(nonSeg.reduce((n, x) => n + +serviceDurationHours(x), 0)),
+      lights: allInc.length ? Math.round((allInc.filter((i) => i.lights).length / allInc.length) * 100) : 0,
+      perSvc: nonSeg.length ? (allInc.length - filteredSvcs.filter((x) => x.isSeg).flatMap((x) => x.incidents || []).filter(incFilter).length) / nonSeg.length : 0,
+      nights: nonSeg.filter((x) => { const c = shiftCode(x.startAt); return c && !c.day; }).length,
+      kw: allAlarm.filter(([k]) => k !== '-').slice(0, 6), naca,
+      ea: allEinsatzart.slice(0, 5).map(([l, n]) => [l, n]), kz: allStatKz.slice(0, 5).map(([l, n]) => [l, n]),
+      ages: AG.map(([l, lo, hi]) => [l, ages.filter((a) => a >= lo && a <= hi).length]),
+      vehicles: allVehicle.filter(([k]) => k !== '-').slice(0, 5), months: statsMonthCmp,
+    };
+  }
 
   if (statsStyle() === 'classic') {
   function statsCard(title, allItems, withPie, meta, footerHtml = '') {
@@ -4909,20 +5159,20 @@ function renderStats() {
 
   // Ranking mit Siegerpodest für Platz 1–3 und Balken für Platz 4–6
   function podiumCard({ key, title, icon, color, items, meta, lead, attr }) {
-    const at = (l) => (attr ? attr(l) : '');
+    const at = (it) => (attr ? attr(it[0], it) : '');
     const top = items.slice(0, 3), rest = items.slice(3, 6);
     const max = items.length ? items[0][1] : 1;
     const ld = (label) => (lead ? lead(label) : '');
     const order = top.length === 3 ? [1, 0, 2] : top.map((_, i) => i);
     return `<section class="sx-card" style="--mc:${color}">${head(icon, title, meta, key, items.length)}
       ${!items.length ? empty : `<div class="sx-podium${top.length < 3 ? ' is-short' : ''}">${order.map((i) => { const [l, n] = top[i]; return `
-        <div class="sx-pod sx-pod-${i + 1}" title="${escHtml(String(l))}" ${at(l)}>
+        <div class="sx-pod sx-pod-${i + 1}" title="${escHtml(String(l))}" ${at(top[i])}>
           ${ld(l)}
           <span class="sx-pod-l">${escHtml(String(l))}</span>
           <span class="sx-pod-n">${n}×</span>
           <span class="sx-pod-bar"><i>${i + 1}</i></span>
         </div>`; }).join('')}</div>
-      ${rest.length ? `<ol class="sx-rest" start="4">${rest.map(([l, n], i) => `<li ${at(l)}><span class="sx-rest-n">${i + 4}</span>${ld(l)}<span class="sx-rest-l">${escHtml(String(l))}</span>
+      ${rest.length ? `<ol class="sx-rest" start="4">${rest.map(([l, n], i) => `<li ${at(rest[i])}><span class="sx-rest-n">${i + 4}</span>${ld(l)}<span class="sx-rest-l">${escHtml(String(l))}</span>
         <span class="sx-rest-bar"><span style="width:${Math.max(6, Math.round((n / max) * 100))}%"></span></span><span class="sx-rest-c">${n}</span></li>`).join('')}</ol>` : ''}`}
     </section>`;
   }
@@ -4959,7 +5209,7 @@ function renderStats() {
     const max = Math.max(1, ...cnt);
     return `<section class="sx-card" style="--mc:#bf5af2">${head('👤', 'Patient:innen', ages.length ? `${ages.length} mit Alter` : '')}
       ${!ages.length ? '<p class="sx-empty">Kein Alter im PZC erfasst</p>' : `<div class="sx-age-top"><div><strong>${avgAge}</strong><small>Ø Jahre</small></div><div><strong>${Math.min(...ages)}</strong><small>jüngste:r</small></div><div><strong>${Math.max(...ages)}</strong><small>älteste:r</small></div></div>
-      <div class="sx-age">${groups.map(([l, , , e], i) => `<div class="sx-age-col"><span class="sx-age-n">${cnt[i] || ''}</span><span class="sx-age-bar" style="height:${cnt[i] ? Math.max(6, Math.round((cnt[i] / max) * 100)) : 0}%"></span><span class="sx-age-e">${e}</span><span class="sx-age-l">${l}</span></div>`).join('')}</div>`}
+      <div class="sx-age">${groups.map(([l, lo, hi, e], i) => `<div class="sx-age-col${cnt[i] ? ' is-link' : ''}"${cnt[i] ? ` role="button" data-sinc="age:${lo}-${hi}"` : ''}><span class="sx-age-n">${cnt[i] || ''}</span><span class="sx-age-bar" style="height:${cnt[i] ? Math.max(6, Math.round((cnt[i] / max) * 100)) : 0}%"></span><span class="sx-age-e">${e}</span><span class="sx-age-l">${l}</span></div>`).join('')}</div>`}
     </section>`;
   }
 
@@ -4969,15 +5219,7 @@ function renderStats() {
   function timeCard() {
     const grid = Array.from({ length: 7 }, () => Array(8).fill(0));
     let n = 0;
-    incX.forEach(({ inc, svc }) => {
-      const a = parseLocalDt(svc.startAt), e = parseLocalDt(svc.endAt);
-      let c = inc.createdAt ? new Date(inc.createdAt) : null;
-      const al = (inc.times || {}).erhalten || (inc.times || {}).anfahrt;
-      if (al && a) { c = new Date(a); c.setHours(+al.slice(0, 2), +al.slice(3), 0, 0); if (c < a) c = new Date(c.getTime() + 864e5); }
-      if (!c || !a || !e || c < a || c > new Date(e.getTime() + 2 * 3600e3)) c = a; // keine plausible Uhrzeit → Dienstbeginn
-      if (!c) return;
-      grid[(c.getDay() + 6) % 7][Math.floor(c.getHours() / 3)]++; n++;
-    });
+    incX.forEach(({ inc, svc }) => { const sl = statsIncSlot(inc, svc); if (sl) { grid[sl[0]][sl[1]]++; n++; } });
     const days = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
     const hh = (h) => String(h * 3).padStart(2, '0');
     let best = [0, 0], bv = 0;
@@ -4986,7 +5228,7 @@ function renderStats() {
     const colSum = grid[0].map((_, h) => grid.reduce((x, r) => x + r[h], 0));
     const bestD = rowSum.indexOf(Math.max(...rowSum)), bestH = colSum.indexOf(Math.max(...colSum));
     const quietH = colSum.indexOf(Math.min(...colSum));
-    const cell = (v, d, h) => { const p = bv ? Math.round((v / bv) * 100) : 0; return `<span class="sx-hm-c${p > 55 ? ' is-hi' : ''}" style="${v ? `background:color-mix(in srgb, var(--mc) ${Math.max(10, p)}%, transparent)` : ''}" title="${WEEKDAY_LONG[(d + 1) % 7]} ${hh(h)}–${hh(h + 1)} Uhr: ${v} Einsätze">${v || ''}</span>`; };
+    const cell = (v, d, h) => { const p = bv ? Math.round((v / bv) * 100) : 0; return `<span class="sx-hm-c${p > 55 ? ' is-hi' : ''}" style="${v ? `background:color-mix(in srgb, var(--mc) ${Math.max(10, p)}%, transparent)` : ''}" title="${WEEKDAY_LONG[(d + 1) % 7]} ${hh(h)}–${hh(h + 1)} Uhr: ${v} Einsätze"${v ? ` role="button" data-sinc="when:${d}-${h}"` : ''}>${v || ''}</span>`; };
     return `<section class="sx-card" style="--mc:#0a84ff">${head('🕒', 'Wann ist was los?', n ? `${n} Einsätze` : '')}
       ${!n ? empty : `<p class="sx-when">Am meisten los: <strong>${WEEKDAY_LONG[(best[0] + 1) % 7]}, ${hh(best[1])}–${hh(best[1] + 1)} Uhr</strong></p>
       <div class="sx-hm"><span></span>${colSum.map((_, h) => `<span class="sx-hm-x">${hh(h)}</span>`).join('')}
@@ -5049,7 +5291,7 @@ function renderStats() {
     ${statsToolsHtml}
     <div class="sx-grid">
       ${compareCard}
-      ${podiumCard({ key: 'Top Einsätze', title: 'Top-Stichwörter', icon: '🚨', color: '#ff453a', items: allAlarm })}
+      ${podiumCard({ key: 'Top Einsätze', title: 'Top-Stichwörter', icon: '🚨', color: '#ff453a', items: allAlarm, attr: (l) => (l !== '-' ? `role="button" data-sinc="kw:${escHtml(String(l))}"` : '') })}
       ${podiumCard({ key: 'Top Fahrzeug', title: 'Fahrzeuge', icon: '🚑', color: '#0a84ff', items: allVehicle.filter(([k]) => k !== '-'), lead: vehLead, attr: (l) => `data-vehicle="${escHtml(String(l))}"` })}
       ${podiumCard({ key: 'Top Kolleg:innen', title: 'Crew', icon: '🤝', color: '#30d158', items: allColleagues, lead: avLead, attr: (l) => `data-colleague="${escHtml(String(l))}"` })}
       ${podiumCard({ key: 'Top Dienststelle', title: 'Dienststellen', icon: '🏠', color: '#ff9f0a', items: allLocation.filter(([k]) => k !== '-'), attr: (l) => `data-station="${escHtml(String(l))}"` })}
@@ -5063,7 +5305,7 @@ function renderStats() {
       ${shareCard({ key: 'Statistikkennzahl', title: 'Statistikkennzahl', icon: '📊', color: '#30d158', items: allStatKz, meta: `${kzFilled}/${totalInc} Einsätze`, field: 'statKz' })}
       ${nacaCard()}
       ${ageCard()}
-      ${podiumCard({ key: 'Top PZC', title: 'PZC', icon: '🏥', color: '#bf5af2', items: allPzc, meta: `${pzcFilled}/${totalInc} Einsätze` })}
+      ${podiumCard({ key: 'Top PZC', title: 'PZC', icon: '🏥', color: '#bf5af2', items: allPzc, meta: `${pzcFilled}/${totalInc} Einsätze`, attr: (l, it) => (it[2] ? `role="button" data-sinc="pzc:${escHtml(it[2])}"` : '') })}
     </div>
     ${badgesSectionHtml()}
     <div id="heatmap-section">
@@ -5108,8 +5350,8 @@ function renderStats() {
   const popupVeh = (name) => { const src = vehicleIconSrc(name); return src ? `<img class="lp-veh" src="${escHtml(src)}" alt="">` : ''; };
   const popupAv = (name) => `<span class="sx-av lp-av" style="--h:${[...String(name)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7)}">${escHtml(String(name).replace(/,.*$/, '').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase())}</span>`;
   const popupMeta = {
-    'Top Einsätze': { icon: '🚨', color: '#ff453a', unit: 'Einsätze' },
-    'Top PZC': { icon: '🏥', color: '#bf5af2', unit: 'Einsätze' },
+    'Top Einsätze': { icon: '🚨', color: '#ff453a', unit: 'Einsätze', incField: 'kw', incByLabel: true },
+    'Top PZC': { icon: '🏥', color: '#bf5af2', unit: 'Einsätze', incField: 'pzc' },
     'Einsatzart': { icon: '🧭', color: '#0a84ff', unit: 'Einsätze', incField: 'einsatzart' },
     'Statistikkennzahl': { icon: '📊', color: '#30d158', unit: 'Einsätze', incField: 'statKz' },
     'Top Kolleg:innen': { icon: '🤝', color: '#30d158', unit: 'Dienste', lead: popupAv, colleague: true },
@@ -5126,6 +5368,8 @@ function renderStats() {
   container.querySelectorAll('[data-cmp]').forEach((b) => b.addEventListener('click', () => { statsCmpMode = b.dataset.cmp; renderStats(); }));
   const keb = document.getElementById('btn-kostenersatz');
   if (keb) keb.addEventListener('click', () => openKostenersatz());
+  const ssb = document.getElementById('btn-stats-share');
+  if (ssb) ssb.addEventListener('click', () => openStatsShare());
   const pmb = document.getElementById('btn-place-map');
   if (pmb) pmb.addEventListener('click', () => openPlaceMap(statsPlaceIncidents));
   document.getElementById('btn-open-stats-filter').addEventListener('click', () => {
@@ -6436,6 +6680,8 @@ function backupReminderDue() {
   if (!state.services.length || (!incCount && state.services.length < 3)) return false; // noch kaum Daten
   const snooze = Number(lsGet(BACKUP_SNOOZE_KEY, '0'));
   if (snooze && Date.now() < snooze) return false;
+  // Mit Konto-Sync liegen die Daten (verschlüsselt, mit Versionen) auch beim eigenen Worker
+  if (syncOn() && Date.now() - (Number(lsGet(SYNC_LAST_KEY)) || 0) < BACKUP_INTERVAL) return false;
   const last = lastBackupAt();
   return !last || Date.now() - last > BACKUP_INTERVAL;
 }
@@ -6685,7 +6931,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 241;
+const APP_VERSION = 242;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   zugang: 'Anmeldung & Worker',
