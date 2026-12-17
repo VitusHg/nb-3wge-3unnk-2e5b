@@ -6638,7 +6638,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 239;
+const APP_VERSION = 240;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   zugang: 'Anmeldung & Worker',
@@ -7750,12 +7750,14 @@ function settingsPageUeber(el, title) {
   } else persistEl.textContent = '—';
 }
 
-/** Bytes hübsch: 1,2 MB / 340 KB / 12 B */
+/** Bytes hübsch: 12 B / 340 kB / 1,2 MB / 9,5 GB (unbekannt: „—“). Einzige Fassung – früher gab es zwei. */
 function fmtBytes(n) {
-  if (n == null) return '—';
-  if (n < 1024) return n + ' B';
-  if (n < 1024 * 1024) return fmtNum(Math.round(n / 102.4) / 10) + ' KB';
-  return fmtNum(Math.round(n / 104857.6) / 10) + ' MB';
+  if (n == null || n === '' || isNaN(+n)) return '—';
+  n = Math.max(0, +n);
+  if (n < 1000) return Math.round(n) + ' B';
+  if (n < 1e6) return Math.round(n / 1e3).toLocaleString('de-AT') + ' kB';
+  if (n < 1e9) return (n / 1e6).toLocaleString('de-AT', { maximumFractionDigits: 1 }) + ' MB';
+  return (n / 1e9).toLocaleString('de-AT', { maximumFractionDigits: 2 }) + ' GB';
 }
 
 /** Größe der Einträge eines Caches (undurchsichtige Antworten zählen als unbekannt). */
@@ -10761,11 +10763,6 @@ function buildStorySlides(r) {
       <button type="button" class="st-spin">Drehen 🎰</button>
       <p class="st-text st-g-hint">Zieh am Hebel – was hast du am öftesten gefahren?</p>` });
   }
-  // Blaulicht-Reaktionstest
-  games.push({ bg: 'st-bg-2', game: 'react', html: `<div class="st-kicker">Reaktionstest</div>
-    <h2 class="st-title st-title-sm">Tippe, sobald das Blaulicht angeht!</h2>
-    <button type="button" class="st-react st-game"><span class="st-react-t">Tippen zum Starten</span></button>
-    <p class="st-text st-g-hint">Bestzeit: –</p>` });
   // Schätzen mit Schieberegler
   {
     const est = [];
@@ -10784,16 +10781,6 @@ function buildStorySlides(r) {
         <p class="st-text st-g-hint">Regler ziehen</p>` });
     }
   }
-  // Memory mit Fahrzeugen und Rettungsdienst-Symbolen
-  {
-    const seen = new Set(), syms = [];
-    r.vehStats.forEach((v) => { const src = vehicleIconSrc(v.name, true); if (src && !seen.has(src) && syms.length < 3) { seen.add(src); syms.push(`<img class="st-vimg" src="${escHtml(src)}" alt="">`); } });
-    shuffle(['🚑', '🚨', '🩺', '💉', '☕', '📟', '🦺', '🧯', '❤️‍🩹']).forEach((e) => { if (syms.length < 6) syms.push(`<span class="st-mem-e">${e}</span>`); });
-    games.push({ bg: 'st-bg-10', game: 'memory', data: { syms }, html: `<div class="st-kicker">Memory</div>
-      <h2 class="st-title st-title-sm">Finde die Paare!</h2>
-      <div class="st-memory st-game"></div>
-      <p class="st-text st-g-hint">Züge: 0</p>` });
-  }
   // Höher oder tiefer mit den eigenen Stichwörtern
   {
     const kws = countTop(r.incs.map((x) => x.inc.alarmCode), 12);
@@ -10801,11 +10788,6 @@ function buildStorySlides(r) {
       <div class="st-hilo st-game"></div>
       <p class="st-text st-g-hint"></p>` });
   }
-  // Reanimations-Takt: 100–120 pro Minute
-  games.push({ bg: 'st-bg-1', game: 'cpr', html: `<div class="st-kicker">Drück im Takt!</div>
-    <h2 class="st-title st-title-sm">Herzdruckmassage: 100–120 pro Minute</h2>
-    <button type="button" class="st-cpr st-game"><span class="st-cpr-h">❤️</span><span class="st-cpr-v">Tippen zum Starten</span></button>
-    <p class="st-text st-g-hint">15× im Takt tippen</p>` });
   // Glücksrad: dreht über deine Top-Stichwörter und zieht einen Einsatz
   {
     const kws = countTop(r.incs.map((x) => x.inc.alarmCode), 6);
@@ -11000,35 +10982,6 @@ function initStoryGame(stage, sl) {
     return;
   }
 
-  if (sl.game === 'memory') {
-    const grid = stage.querySelector('.st-memory');
-    if (!sl.deck) sl.deck = [...sl.data.syms, ...sl.data.syms].map((h, i) => ({ h, k: sl.data.syms.indexOf(h), i })).sort(() => Math.random() - 0.5);
-    sl.found = sl.found || [];
-    let open = [], moves = sl.moves || 0, busy = false;
-    grid.innerHTML = sl.deck.map((c, i) => `<button type="button" class="st-mc${sl.found.includes(c.k) ? ' is-open is-done' : ''}" data-i="${i}" style="--i:${i}"><span class="st-mc-b">?</span><span class="st-mc-f">${c.h}</span></button>`).join('');
-    const upd = () => { hint.innerHTML = sl.found.length === sl.data.syms.length ? `<strong>Alle Paare in ${moves} Zügen! ${moves <= 9 ? '🧠 Gedächtnis wie ein Elefant.' : moves <= 13 ? '👍 Solide.' : '☕ Mehr Kaffee!'}</strong>` : `Züge: ${moves}`; };
-    upd();
-    grid.addEventListener('click', (e) => {
-      const b = e.target.closest('.st-mc');
-      if (!b || busy || b.classList.contains('is-open')) return;
-      e.stopPropagation();
-      b.classList.add('is-open'); open.push(b);
-      if (open.length < 2) return;
-      moves++; sl.moves = moves;
-      const [a, c] = open; open = [];
-      const ka = sl.deck[+a.dataset.i].k, kc = sl.deck[+c.dataset.i].k;
-      if (ka === kc) {
-        a.classList.add('is-done'); c.classList.add('is-done'); sl.found.push(ka);
-        if (sl.found.length === sl.data.syms.length) { win(); finish(); }
-        upd();
-      } else {
-        busy = true; upd();
-        setTimeout(() => { a.classList.remove('is-open'); c.classList.remove('is-open'); busy = false; }, 800);
-      }
-    });
-    return;
-  }
-
   if (sl.game === 'hilo') {
     const box = stage.querySelector('.st-hilo');
     const kws = sl.data.kws;
@@ -11064,31 +11017,6 @@ function initStoryGame(stage, sl) {
     return;
   }
 
-  if (sl.game === 'cpr') {
-    const btn = stage.querySelector('.st-cpr'), v = btn.querySelector('.st-cpr-v');
-    let taps = [];
-    btn.addEventListener('pointerdown', (e) => {
-      e.stopPropagation(); e.preventDefault();
-      const now = performance.now();
-      if (taps.length && now - taps[taps.length - 1] > 2000) taps = [];
-      taps.push(now);
-      btn.classList.remove('beat'); void btn.offsetWidth; btn.classList.add('beat');
-      if (taps.length < 3) { v.textContent = `${taps.length} / 15`; return; }
-      const iv = (taps[taps.length - 1] - taps[0]) / (taps.length - 1);
-      const bpm = Math.round(60000 / iv);
-      v.innerHTML = `${bpm}<small>/min · ${taps.length} / 15</small>`;
-      btn.classList.toggle('is-good', bpm >= 100 && bpm <= 120);
-      if (taps.length >= 15) {
-        const q = bpm >= 100 && bpm <= 120 ? '<strong>Leitliniengerecht! 💪 Staying alive …</strong>' : bpm < 100 ? '<strong>Zu langsam 🐢</strong> – mehr Tempo, 100–120!' : '<strong>Zu schnell 🐇</strong> – nicht übertreiben!';
-        hint.innerHTML = `${q}<br><span class="st-small">Nochmal tippen für einen neuen Versuch</span>`;
-        if (bpm >= 100 && bpm <= 120) win();
-        sl.best = bpm; finish(); taps = [];
-      }
-    });
-    btn.addEventListener('click', (e) => e.stopPropagation());
-    return;
-  }
-
   if (sl.game === 'wheel') {
     const { segs, byKw } = sl.data;
     const wheel = stage.querySelector('.st-wheel'), btn = stage.querySelector('.st-spin'), res = stage.querySelector('.st-wheel-res');
@@ -11120,30 +11048,6 @@ function initStoryGame(stage, sl) {
         hint.innerHTML = '<strong>Das Rad hat entschieden! 🎡</strong>';
         finish();
       }, 3300);
-    });
-    return;
-  }
-
-  if (sl.game === 'react') {
-    const btn = stage.querySelector('.st-react'), t = btn.querySelector('.st-react-t');
-    let st8 = 'idle', timer = 0, t0 = 0, best = sl.best || 0;
-    const showBest = () => { hint.innerHTML = `Bestzeit: <strong>${best ? best + ' ms' : '–'}</strong>`; };
-    showBest();
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (st8 === 'idle' || st8 === 'result') {
-        st8 = 'wait'; btn.className = 'st-react st-game is-wait'; t.textContent = 'Warten …';
-        timer = setTimeout(() => { st8 = 'go'; btn.className = 'st-react st-game is-go'; t.textContent = 'JETZT!'; t0 = performance.now(); }, 1500 + Math.random() * 2500);
-      } else if (st8 === 'wait') {
-        clearTimeout(timer); st8 = 'result'; btn.className = 'st-react st-game is-early'; t.innerHTML = 'Fehlstart! 🚦<small>Nochmal tippen</small>';
-      } else if (st8 === 'go') {
-        const ms = Math.round(performance.now() - t0);
-        st8 = 'result'; btn.className = 'st-react st-game is-done';
-        const q = ms < 230 ? 'Schneller als die Leitstelle! ⚡' : ms < 320 ? 'Ausrückzeit: vorbildlich. 👍' : ms < 450 ? 'Solide – Kaffee schon ausgetrunken? ☕' : 'Noch im Bereitschaftsraum? 😴';
-        t.innerHTML = `${ms} ms<small>${q}</small>`;
-        if (!best || ms < best) { best = ms; sl.best = ms; if (ms < 320) win(); }
-        showBest(); finish();
-      }
     });
     return;
   }
@@ -16221,12 +16125,6 @@ function settingsPageKonto(el, title) {
   el.querySelector('#sy-load-versions').onclick = () => syncShowVersions(el);
   syncRenderCal(el);
   syncRenderPhotos(el);
-}
-function fmtBytes(n) {
-  n = +n || 0;
-  if (n >= 1e9) return (n / 1e9).toLocaleString('de-AT', { maximumFractionDigits: 2 }) + ' GB';
-  if (n >= 1e6) return (n / 1e6).toLocaleString('de-AT', { maximumFractionDigits: 1 }) + ' MB';
-  return Math.max(0, Math.round(n / 1e3)).toLocaleString('de-AT') + ' kB';
 }
 async function syncRenderPhotos(el) {
   const box = el.querySelector('#sy-photos');

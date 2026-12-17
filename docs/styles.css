@@ -3131,14 +3131,6 @@ mark { background: rgba(255, 214, 10, .35); color: inherit; border-radius: 3px; 
 .st-slot-e { font-size: 40px; }
 
 /* Reaktionstest */
-.st-react { display: flex; align-items: center; justify-content: center; width: 220px; height: 220px; margin: 18px auto 8px; border: 6px solid rgba(255, 255, 255, .5); border-radius: 50%; background: rgba(0, 0, 0, .3); color: #fff; font: inherit; font-size: 22px; font-weight: 800; transition: background .15s; }
-.st-react-t { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 0 16px; }
-.st-react small { font-size: 14px; font-weight: 600; opacity: .9; }
-.st-react.is-wait { background: #3a0a0a; border-color: #ff453a; }
-.st-react.is-go { background: #0a84ff; border-color: #fff; animation: st-react-go .35s infinite; }
-@keyframes st-react-go { 50% { background: #64d2ff; box-shadow: 0 0 60px #64d2ff; } }
-.st-react.is-early { background: #ff9f0a; }
-.st-react.is-done { background: #30d158; font-size: 34px; }
 
 /* Schätzen */
 .st-guess { margin: 18px 4px 4px; padding: 10px 0; }
@@ -3221,17 +3213,6 @@ img.veh-sq { object-fit: cover !important; object-position: 50% 55%; }
 .peek-sub { margin: 14px 0 6px; font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .4px; color: var(--text2); }
 .peek-open { width: 100%; margin-top: 14px; }
 
-/* Memory */
-.st-memory { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 14px 0 6px; perspective: 800px; }
-.st-mc { position: relative; aspect-ratio: 3 / 4; border: none; padding: 0; background: none; transform-style: preserve-3d; transition: transform .4s var(--ease-ios); animation: st-popin .35s var(--ease-ios) backwards; animation-delay: calc(var(--i) * 30ms); }
-.st-mc.is-open { transform: rotateY(180deg); }
-.st-mc-b, .st-mc-f { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; border-radius: 12px; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
-.st-mc-b { background: linear-gradient(140deg, rgba(255, 255, 255, .35), rgba(255, 255, 255, .12)); border: 2px solid rgba(255, 255, 255, .5); color: #fff; font-size: 26px; font-weight: 900; }
-.st-mc-f { background: #fff; transform: rotateY(180deg); }
-.st-mc-f .st-vimg { width: 92%; height: 70%; }
-.st-mem-e { font-size: 34px; }
-.st-mc.is-done .st-mc-f { box-shadow: 0 0 0 3px #30d158, 0 0 16px rgba(48, 209, 88, .7); }
-
 /* Höher/Tiefer */
 .st-hilo { display: flex; flex-direction: column; gap: 10px; margin: 10px 0; }
 .st-hilo-card { display: flex; flex-direction: column; gap: 4px; padding: 16px; border-radius: 18px; background: rgba(255, 255, 255, .18); animation: st-slide .4s var(--ease-ios) both; }
@@ -3246,15 +3227,6 @@ img.veh-sq { object-fit: cover !important; object-position: 50% 55%; }
 .st-hilo-btns .st-q.is-ok { border-color: #30d158; background: rgba(48, 209, 88, .7); }
 .st-hilo-btns .st-q.is-no { border-color: #ff453a; background: rgba(255, 69, 58, .7); }
 .st-hilo-end { padding: 20px 0; }
-
-/* Reanimations-Takt */
-.st-cpr { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; width: 210px; height: 210px; margin: 16px auto 8px; border: 6px solid rgba(255, 255, 255, .5); border-radius: 50%; background: rgba(0, 0, 0, .25); color: #fff; font: inherit; touch-action: manipulation; }
-.st-cpr-h { font-size: 64px; line-height: 1; }
-.st-cpr-v { font-size: 26px; font-weight: 900; font-variant-numeric: tabular-nums; display: flex; flex-direction: column; align-items: center; }
-.st-cpr-v small { font-size: 13px; font-weight: 600; opacity: .85; }
-.st-cpr.beat .st-cpr-h { animation: st-cpr-beat .25s ease-out; }
-@keyframes st-cpr-beat { 30% { transform: scale(1.35); } }
-.st-cpr.is-good { border-color: #30d158; box-shadow: 0 0 30px rgba(48, 209, 88, .6); }
 
 /* Glücksrad */
 .st-wheel-wrap { position: relative; width: 250px; height: 250px; margin: 10px auto 4px; }
