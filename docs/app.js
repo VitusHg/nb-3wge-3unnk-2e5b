@@ -573,6 +573,53 @@ const LEGACY_ICS_KEY = 'dienstplan_ics_url'; // frühere Direkt-URL (Server-Vers
 function dpConfig() {
   return { url: lsGet(DP_WORKER_KEY), token: lsGet(DP_TOKEN_KEY) };
 }
+// ── Worker-Stand: Der Worker schickt bei jeder Antwort „X-ETB-Worker: JJJJMMTT“ mit. ──
+// Fehlt die Angabe bei einer Antwort des eigenen Workers, ist er älter als diese Kennung.
+// Nur auf diesem Gerät gemerkt; enthält nichts Geheimes.
+const WORKER_VER_KEY = 'etb_worker_ver';
+const WORKER_MIN_VERSION = '20261217'; // braucht u. a. Fahrzeugnamen im Kalender-Abo (X-ETB-VEH)
+function workerOrigins() {
+  return [lsGet(DP_WORKER_KEY), lsGet(SYNC_URL_KEY)].filter(Boolean).map((u) => { try { return new URL(u).origin; } catch (_) { return ''; } }).filter(Boolean);
+}
+function noteWorkerResponse(url, res) {
+  if (!res || res.type === 'opaque' || !res.headers) return;
+  let origin = '';
+  try { origin = new URL(url, location.href).origin; } catch (_) { return; }
+  if (!workerOrigins().includes(origin)) return;
+  if (res.status >= 500 && !res.headers.get('X-ETB-Worker')) return; // Störung, kein Hinweis auf den Stand
+  const v = res.headers.get('X-ETB-Worker') || '0';
+  const prev = workerVersionInfo();
+  if (prev.v !== v || prev.origin !== origin) lsSet(WORKER_VER_KEY, JSON.stringify({ v, origin, at: Date.now() }));
+}
+function workerVersionInfo() {
+  try { return JSON.parse(lsGet(WORKER_VER_KEY) || '{}') || {}; } catch (_) { return {}; }
+}
+function workerOutdated() {
+  const i = workerVersionInfo();
+  return !!i.v && workerOrigins().includes(i.origin) && String(i.v) < WORKER_MIN_VERSION;
+}
+function fmtWorkerVer(v) {
+  const m = String(v || '').match(/^(\d{4})(\d{2})(\d{2})/);
+  return m ? `${m[3]}.${m[2]}.${m[1]}` : 'unbekannt (älter)';
+}
+if (typeof window !== 'undefined' && window.fetch && !window.fetch.__etbWorker) {
+  const origFetch = window.fetch;
+  const wrapped = async function (input, init) {
+    const res = await origFetch.call(this, input, init);
+    try { noteWorkerResponse(typeof input === 'string' ? input : (input && input.url) || '', res); } catch (_) { /* nur Hinweis */ }
+    return res;
+  };
+  wrapped.__etbWorker = true;
+  window.fetch = wrapped;
+}
+function workerVersionHtml() {
+  const i = workerVersionInfo();
+  if (!i.v || !workerOrigins().includes(i.origin)) return '';
+  if (workerOutdated()) {
+    return `<div class="set-row worker-old" id="worker-outdated"><span class="set-row-text"><span class="set-row-title">⚠️ Bitte Worker aktualisieren</span><span class="set-row-sub">Dein Worker hat Stand ${escHtml(fmtWorkerVer(i.v))}, die App braucht mindestens ${fmtWorkerVer(WORKER_MIN_VERSION)}. Neuen Worker-Code in Cloudflare einspielen – sonst fehlen neuere Funktionen.</span></span></div>`;
+  }
+  return `<div class="set-row" id="worker-version"><span class="set-row-text"><span class="set-row-title">Worker-Stand</span><span class="set-row-sub">${escHtml(fmtWorkerVer(i.v))} · aktuell</span></span></div>`;
+}
 function dpConfigured() {
   const c = dpConfig();
   return !!(c.url && c.token);
@@ -6638,7 +6685,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 240;
+const APP_VERSION = 241;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   zugang: 'Anmeldung & Worker',
@@ -7458,6 +7505,7 @@ function dpConnSection(el) {
       ${dpConfigured() ? '<button type="button" class="set-row set-destructive" id="btn-dp-remove"><span class="set-row-text set-row-title">Verbindung entfernen</span></button>' : ''}
     </div>
     <p class="set-group-footer" id="ics-status">${escHtml(status)}</p>
+    ${workerVersionHtml() ? `<div class="set-group">${workerVersionHtml()}</div>` : ''}
     <p class="set-group-footer">Der Zugangsschlüssel (ACCESS_TOKEN des Workers) erlaubt Dienstplan, Bilder- und Artikelabruf. Er bleibt nur auf diesem Gerät und wird nicht synchronisiert – auf jedem Gerät einmal eintragen.</p>`;
   const urlEl = el.querySelector('#dp-worker-url');
   const tokEl = el.querySelector('#dp-worker-token');
@@ -16065,7 +16113,8 @@ function settingsPageZugang(el, title) {
 /** Kurzinfo für die Zeile „Anmeldung & Worker“ in der Übersicht. */
 function zugangSummary() {
   return [syncOn() ? 'Konto: ' + escHtml(lsGet(SYNC_USER_KEY)) : 'Konto: nicht angemeldet',
-    dpConfigured() ? 'Dienstplan verbunden' : 'Dienstplan nicht verbunden'].join(' · ');
+    dpConfigured() ? 'Dienstplan verbunden' : 'Dienstplan nicht verbunden',
+    ...(workerOutdated() ? ['⚠️ Bitte Worker aktualisieren'] : [])].join(' · ');
 }
 
 function settingsPageKonto(el, title) {

@@ -231,3 +231,25 @@ test('Statistik: NACA, Einsatzart und Statistikkennzahl antippen zeigt die Eins�
   await expect(page.locator('#dialog-incident-view')).toBeVisible();
   noErrors(errors);
 });
+
+test('Worker-Stand: alter Worker → „Bitte Worker aktualisieren“, aktueller → kein Hinweis', async ({ page }) => {
+  const errors = await openApp(page, undefined, { etb_dp_worker: 'https://worker.example', etb_dp_token: 'x'.repeat(40) });
+  let ver = null; // erst ein alter Worker ohne Kennung
+  await page.route('https://worker.example/**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: '{}',
+    headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'X-ETB-Worker', ...(ver ? { 'X-ETB-Worker': ver } : {}) },
+  }));
+  const probe = () => page.evaluate(async () => { await fetch('https://worker.example/meta?u=x'); return workerOutdated(); });
+  expect(await probe()).toBe(true);
+  await page.evaluate(() => { switchTab('einstellungen'); });
+  await expect(page.locator('#settings-container [data-push="zugang"]')).toContainText('Bitte Worker aktualisieren');
+  await page.evaluate(() => openSettingsPage('zugang'));
+  await expect(page.locator('#settings-sub #worker-outdated')).toContainText('Bitte Worker aktualisieren');
+  ver = '20991231';
+  expect(await probe()).toBe(false);
+  await page.waitForTimeout(700);
+  await page.evaluate(() => openSettingsPage('zugang'));
+  await expect(page.locator('#settings-sub #worker-version')).toContainText('31.12.2099');
+  await expect(page.locator('#settings-sub #worker-outdated')).toHaveCount(0);
+  noErrors(errors);
+});
