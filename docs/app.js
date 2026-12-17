@@ -1177,53 +1177,258 @@ function photoGridHtml(list, { edit = false } = {}) {
     : `<button type="button" class="ph-tile is-loading" data-photo-i="${i}" aria-label="Foto ${i + 1} öffnen"><img data-photo="${escHtml(x.id)}" alt="">${x.src ? '<span class="ph-src" aria-hidden="true">🔗</span>' : ''}${edit ? `<span class="ph-x" data-photo-del="${i}" role="button" aria-label="Foto entfernen">✕</span>` : ''}</button>`).join('')}</div>`;
 }
 /** Vollbild-Ansicht mit Blättern. onDelete(i) entfernt (optional). */
+/**
+ * Bildbetrachter (vor allem fürs Handy): Wischen mit Mitziehen, zwei Finger zoomen, Doppeltippen
+ * zoomt an die Stelle, nach unten wischen schließt, einmal tippen blendet die Leisten aus,
+ * Vorschaubilder unten. Am Computer: Pfeiltasten, Mausrad-Zoom, Ziehen, Doppelklick, Esc.
+ * Einträge: { id } (Einsatzfoto) oder { url }.
+ */
 function openPhotoViewer(list, start = 0, { onDelete, onIncident, caption } = {}) {
-  const items = list.filter((x) => x && x.id);
+  const items = list.filter((x) => x && (x.id || x.url));
   if (!items.length) return;
   let i = Math.max(0, Math.min(start, items.length - 1));
   document.querySelectorAll('.phv-ov').forEach((x) => x.remove());
   const ov = document.createElement('div');
   ov.className = 'phv-ov';
-  ov.innerHTML = `<div class="phv-top"><span class="phv-n"></span><span class="phv-cap"></span><button type="button" class="phv-x" aria-label="Schließen">✕</button></div>
-    <div class="phv-stage"><img class="phv-img" alt=""><span class="phv-load ph-spin"></span></div>
+  ov.dataset.noSwipe = '1';
+  ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-label', 'Bildbetrachter');
+  ov.innerHTML = `<div class="phv-bg"></div>
+    <div class="phv-top"><span class="phv-n"></span><span class="phv-cap"></span><button type="button" class="phv-x" aria-label="Schließen">✕</button></div>
+    <div class="phv-stage"><div class="phv-track">${[-1, 0, 1].map((k) => `<div class="phv-slide" data-k="${k}"><img class="phv-img" alt="" draggable="false"><span class="phv-load ph-spin"></span></div>`).join('')}</div></div>
     <button type="button" class="phv-nav is-prev" aria-label="Vorheriges">‹</button><button type="button" class="phv-nav is-next" aria-label="Nächstes">›</button>
-    <div class="phv-bar"><a class="phv-src" hidden></a><span class="phv-sp"></span>${onIncident ? '<button type="button" class="phv-btn" id="phv-inc">Einsatz</button>' : ''}<button type="button" class="phv-btn" id="phv-save">Sichern</button>${onDelete ? '<button type="button" class="phv-btn is-del" id="phv-del">Löschen</button>' : ''}</div>`;
+    <div class="phv-foot">
+      ${items.length > 1 ? `<div class="phv-thumbs">${items.map((x, k) => `<button type="button" class="phv-th" data-th="${k}" aria-label="Bild ${k + 1}"><img alt="" draggable="false"></button>`).join('')}</div>` : ''}
+      <div class="phv-bar"><a class="phv-src" hidden></a><span class="phv-sp"></span>${onIncident ? '<button type="button" class="phv-btn" id="phv-inc">Einsatz</button>' : ''}<button type="button" class="phv-btn" id="phv-save">Sichern</button>${onDelete ? '<button type="button" class="phv-btn is-del" id="phv-del">Löschen</button>' : ''}</div>
+    </div>`;
   document.body.appendChild(ov);
-  const img = ov.querySelector('.phv-img');
+  const stage = ov.querySelector('.phv-stage'), track = ov.querySelector('.phv-track'), bg = ov.querySelector('.phv-bg');
+  const slides = [...ov.querySelectorAll('.phv-slide')];
+  const cur = () => slides[1];
+  const imgOf = (sl) => sl.querySelector('.phv-img');
+  const srcOf = (x, thumb) => (x.url ? Promise.resolve(x.url) : photoObjectUrl(x.id, thumb));
+  const reduce = prefersReducedMotion();
+
+  // — Laden: Vorschau sofort, volles Bild danach; Nachbarn vorab —
+  const fill = (sl, idx) => {
+    const im = imgOf(sl);
+    sl.dataset.idx = String(idx);
+    im.removeAttribute('src'); sl.classList.remove('is-err');
+    if (idx < 0 || idx >= items.length) { sl.hidden = true; return; }
+    sl.hidden = false; sl.classList.add('is-loading');
+    const x = items[idx];
+    if (!x.url) srcOf(x, true).then((u) => { if (sl.dataset.idx === String(idx) && !im.src) im.src = u; }).catch(() => {});
+    srcOf(x, false).then((u) => { if (sl.dataset.idx === String(idx)) { im.src = u; sl.classList.remove('is-loading'); } })
+      .catch((e) => { if (sl.dataset.idx === String(idx)) { sl.classList.remove('is-loading'); sl.classList.add('is-err'); if (idx === i) toast(e.message || 'Foto nicht ladbar.', 'error', 4000); } });
+  };
+  const wrap = (k) => (items.length > 2 || (items.length === 2 && k !== i) ? (k + items.length) % items.length : k);
+  const neighbor = (d) => { if (items.length < 2) return -1; return wrap(i + d); };
+
+  // — Zoom/Verschieben des aktuellen Bildes —
+  let zs = 1, zx = 0, zy = 0;
+  const W = () => stage.clientWidth, H = () => stage.clientHeight;
+  const bounds = (s) => { const im = imgOf(cur()); const w = im.offsetWidth * s, h = im.offsetHeight * s; return [Math.max(0, (w - W()) / 2), Math.max(0, (h - H()) / 2)]; };
+  const clampPan = () => { const [bx, by] = bounds(zs); zx = Math.max(-bx, Math.min(bx, zx)); zy = Math.max(-by, Math.min(by, zy)); };
+  const applyZoom = (anim) => {
+    const im = imgOf(cur());
+    im.style.transition = anim && !reduce ? 'transform .25s ease' : 'none';
+    im.style.transform = `translate(${zx}px, ${zy}px) scale(${zs})`;
+    ov.classList.toggle('is-zoomed', zs > 1.01);
+  };
+  const resetZoom = (anim) => { zs = 1; zx = 0; zy = 0; applyZoom(anim); };
+  // Zoom so, dass der Bildpunkt unter (px, py) (Bildschirm) an Ort und Stelle bleibt
+  const zoomAt = (ns, px, py, anim) => {
+    const r = stage.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    ns = Math.max(1, Math.min(5, ns));
+    const qx = (px - cx - zx) / zs, qy = (py - cy - zy) / zs;
+    zx = px - cx - ns * qx; zy = py - cy - ns * qy; zs = ns;
+    if (zs <= 1.01) { zs = 1; zx = 0; zy = 0; }
+    clampPan(); applyZoom(anim);
+  };
+
+  // — Anzeige —
+  const setTrack = (dx, anim) => { track.style.transition = anim && !reduce ? 'transform .28s cubic-bezier(.2,.8,.2,1)' : 'none'; track.style.transform = `translate3d(${dx}px,0,0)`; };
   const show = () => {
     const x = items[i];
     ov.querySelector('.phv-n').textContent = items.length > 1 ? `${i + 1} / ${items.length}` : '';
     ov.querySelector('.phv-cap').textContent = caption ? caption(x) || '' : '';
     ov.querySelectorAll('.phv-nav').forEach((b) => { b.hidden = items.length < 2; });
     const a = ov.querySelector('.phv-src');
-    a.hidden = !x.src;
-    if (x.src) { a.outerHTML = `<a class="phv-src" ${dpLinkAttrs(x.src)}>🔗 ${escHtml(x.name || hostOf(x.src) || 'Quelle')}</a>`; }
-    img.removeAttribute('src'); ov.classList.add('is-loading');
-    photoObjectUrl(x.id, true).then((u) => { if (items[i] === x && !img.src) img.src = u; }).catch(() => {});
-    photoObjectUrl(x.id).then((u) => { if (items[i] === x) { img.src = u; ov.classList.remove('is-loading'); } })
-      .catch((e) => { if (items[i] === x) { ov.classList.remove('is-loading'); toast(e.message || 'Foto nicht ladbar.', 'error', 4000); } });
+    if (x.src) a.outerHTML = `<a class="phv-src" ${dpLinkAttrs(x.src)}>🔗 ${escHtml(x.name || hostOf(x.src) || 'Quelle')}</a>`;
+    else a.hidden = true;
+    slides.forEach((sl) => { const im = imgOf(sl); im.style.transition = 'none'; im.style.transform = ''; });
+    zs = 1; zx = 0; zy = 0; ov.classList.remove('is-zoomed');
+    fill(slides[0], neighbor(-1)); fill(slides[1], i); fill(slides[2], neighbor(1));
+    setTrack(0, false);
+    ov.querySelectorAll('.phv-th').forEach((b) => b.classList.toggle('is-on', +b.dataset.th === i));
+    const th = ov.querySelector('.phv-th.is-on'); if (th) th.scrollIntoView({ block: 'nearest', inline: 'center', behavior: reduce ? 'auto' : 'smooth' });
   };
-  const go = (d) => { i = (i + d + items.length) % items.length; show(); };
-  const close = () => { ov.classList.add('closing'); setTimeout(() => ov.remove(), 180); document.removeEventListener('keydown', key); };
-  const key = (e) => { if (e.key === 'Escape') close(); else if (e.key === 'ArrowLeft') go(-1); else if (e.key === 'ArrowRight') go(1); };
-  document.addEventListener('keydown', key);
-  ov.querySelector('.phv-x').onclick = close;
+  let animating = false;
+  const go = (d) => {
+    if (items.length < 2 || animating) return;
+    if (reduce) { i = wrap(i + d); show(); return; }
+    animating = true;
+    setTrack(-d * (W() + 16), true);
+    setTimeout(() => {
+      i = wrap(i + d);
+      // aktuelles Bild wandert in die Mitte, ohne neu zu laden
+      const order = d > 0 ? [slides[1], slides[2], slides[0]] : [slides[2], slides[0], slides[1]];
+      order.forEach((sl, k) => { sl.dataset.k = String(k - 1); });
+      slides.splice(0, 3, ...order);
+      slides.forEach((sl) => { const im = imgOf(sl); im.style.transition = 'none'; im.style.transform = ''; });
+      zs = 1; zx = 0; zy = 0; ov.classList.remove('is-zoomed');
+      setTrack(0, false);
+      fill(d > 0 ? slides[2] : slides[0], neighbor(d));
+      ov.querySelector('.phv-n').textContent = `${i + 1} / ${items.length}`;
+      ov.querySelector('.phv-cap').textContent = caption ? caption(items[i]) || '' : '';
+      const a = ov.querySelector('.phv-src'), x = items[i];
+      if (x.src) a.outerHTML = `<a class="phv-src" ${dpLinkAttrs(x.src)}>🔗 ${escHtml(x.name || hostOf(x.src) || 'Quelle')}</a>`; else a.hidden = true;
+      ov.querySelectorAll('.phv-th').forEach((b) => b.classList.toggle('is-on', +b.dataset.th === i));
+      const th = ov.querySelector('.phv-th.is-on'); if (th) th.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
+      animating = false;
+    }, 290);
+  };
+  const jump = (k) => { if (k === i) return; i = k; show(); };
+
+  // — Schließen (auch über die Zurück-Taste) —
+  let closed = false, ownHistory = false;
+  const close = (fromPop) => {
+    if (closed) return; closed = true;
+    ov.classList.add('closing'); setTimeout(() => ov.remove(), 200);
+    document.removeEventListener('keydown', key, true);
+    window.removeEventListener('popstate', onPop);
+    if (ownHistory && !fromPop) { try { history.back(); } catch (_) { /* egal */ } }
+  };
+  ov._close = () => close(false);
+  const onPop = () => close(true);
+  if (!(typeof liteOn === 'function' && liteOn())) { try { history.pushState({ etbPhv: 1 }, ''); ownHistory = true; window.addEventListener('popstate', onPop); } catch (_) { /* ohne Verlauf */ } }
+  const key = (e) => {
+    if (e.key === 'Escape') { e.stopPropagation(); close(); } else if (e.key === 'ArrowLeft') go(-1); else if (e.key === 'ArrowRight') go(1);
+    else if (e.key === '+' || e.key === '=') { const r = stage.getBoundingClientRect(); zoomAt(zs * 1.5, r.left + r.width / 2, r.top + r.height / 2, true); }
+    else if (e.key === '-') { const r = stage.getBoundingClientRect(); zoomAt(zs / 1.5, r.left + r.width / 2, r.top + r.height / 2, true); }
+  };
+  document.addEventListener('keydown', key, true);
+  ov.querySelector('.phv-x').onclick = () => close();
   ov.querySelector('.is-prev').onclick = () => go(-1);
   ov.querySelector('.is-next').onclick = () => go(1);
-  let tx = null;
-  ov.querySelector('.phv-stage').addEventListener('touchstart', (e) => { tx = e.touches.length === 1 ? e.touches[0].clientX : null; }, { passive: true });
-  ov.querySelector('.phv-stage').addEventListener('touchend', (e) => { if (tx === null) return; const dx = e.changedTouches[0].clientX - tx; if (Math.abs(dx) > 50 && items.length > 1) go(dx < 0 ? 1 : -1); tx = null; });
+  ov.querySelectorAll('.phv-th').forEach((b) => {
+    b.onclick = () => jump(+b.dataset.th);
+    const x = items[+b.dataset.th], im = b.querySelector('img');
+    srcOf(x, !x.url).then((u) => { im.src = u; }).catch(() => {});
+  });
+
+  // — Gesten (Pointer Events: Finger, Stift und Maus gleich behandelt) —
+  const pts = new Map();
+  let g = null, lastTap = 0, lastTapXY = [0, 0], tapTimer = null;
+  const dist = () => { const [a, b] = [...pts.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+  const mid = () => { const [a, b] = [...pts.values()]; return [(a.x + b.x) / 2, (a.y + b.y) / 2]; };
+  const begin1 = (e) => { g = { mode: null, x0: e.clientX, y0: e.clientY, t0: performance.now(), zx0: zx, zy0: zy, moved: false }; };
+  stage.addEventListener('pointerdown', (e) => {
+    if (e.button > 0 || animating) return;
+    try { stage.setPointerCapture(e.pointerId); } catch (_) { /* z. B. bereits beendeter Zeiger */ }
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 2) {
+      const [mx, my] = mid();
+      g = { mode: 'pinch', d0: dist(), s0: zs, mx, my, zx0: zx, zy0: zy, moved: true };
+      setTrack(0, true); bg.style.opacity = ''; cur().style.transform = '';
+    } else if (pts.size === 1) begin1(e);
+  });
+  stage.addEventListener('pointermove', (e) => {
+    if (!pts.has(e.pointerId) || !g) return;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (g.mode === 'pinch') {
+      if (pts.size < 2) return;
+      const [mx, my] = mid();
+      // Punkt unter der Fingermitte bleibt fest, Mitte darf mitwandern
+      const r = stage.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      const ns = Math.max(0.8, Math.min(5, g.s0 * (dist() / g.d0)));
+      const qx = (g.mx - cx - g.zx0) / g.s0, qy = (g.my - cy - g.zy0) / g.s0;
+      zs = ns; zx = mx - cx - ns * qx; zy = my - cy - ns * qy;
+      applyZoom(false);
+      return;
+    }
+    const dx = e.clientX - g.x0, dy = e.clientY - g.y0;
+    if (!g.moved && Math.hypot(dx, dy) > 8) g.moved = true;
+    if (zs > 1.01) { // verschieben im Zoom
+      if (!g.moved) return;
+      zx = g.zx0 + dx; zy = g.zy0 + dy;
+      const [bx, by] = bounds(zs);
+      const rub = (v, b) => (v > b ? b + (v - b) * 0.3 : v < -b ? -b + (v + b) * 0.3 : v);
+      zx = rub(zx, bx); zy = rub(zy, by);
+      applyZoom(false);
+      return;
+    }
+    if (!g.mode && g.moved) g.mode = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+    if (g.mode === 'x') setTrack(items.length > 1 ? dx : dx * 0.3, false);
+    else if (g.mode === 'y') {
+      cur().style.transform = `translate3d(0, ${dy}px, 0) scale(${1 - Math.min(0.25, Math.abs(dy) / 1600)})`;
+      cur().style.transition = 'none';
+      bg.style.opacity = String(Math.max(0.15, 1 - Math.abs(dy) / 400));
+      ov.classList.add('is-bare-drag');
+    }
+  });
+  const end = (e) => {
+    if (!pts.has(e.pointerId)) return;
+    pts.delete(e.pointerId);
+    if (!g) return;
+    if (g.mode === 'pinch') {
+      if (pts.size === 1) { const [p] = [...pts.values()]; g = { mode: null, x0: p.x, y0: p.y, t0: performance.now(), zx0: zx, zy0: zy, moved: true }; }
+      else g = null;
+      if (zs < 1.02) resetZoom(true); else { clampPan(); applyZoom(true); }
+      return;
+    }
+    if (pts.size) return;
+    const dx = e.clientX - g.x0, dy = e.clientY - g.y0, dt = Math.max(1, performance.now() - g.t0);
+    const gg = g; g = null;
+    if (zs > 1.01) { if (gg.moved) { clampPan(); applyZoom(true); return; } }
+    if (gg.mode === 'x') {
+      const v = dx / dt;
+      if (items.length > 1 && (Math.abs(dx) > W() * 0.22 || Math.abs(v) > 0.45)) go(dx < 0 ? 1 : -1);
+      else setTrack(0, true);
+      return;
+    }
+    if (gg.mode === 'y') {
+      ov.classList.remove('is-bare-drag');
+      if (Math.abs(dy) > 110 || Math.abs(dy / dt) > 0.6) { cur().style.transition = 'transform .2s ease'; cur().style.transform = `translate3d(0, ${dy > 0 ? H() : -H()}px, 0)`; bg.style.opacity = '0'; close(); return; }
+      cur().style.transition = 'transform .22s ease'; cur().style.transform = ''; bg.style.transition = 'opacity .22s'; bg.style.opacity = '';
+      setTimeout(() => { bg.style.transition = ''; }, 250);
+      return;
+    }
+    if (gg.moved || dt > 350) return;
+    // Tippen: doppelt → zoomen, einfach → Leisten ein/aus
+    const now = performance.now();
+    if (now - lastTap < 300 && Math.hypot(e.clientX - lastTapXY[0], e.clientY - lastTapXY[1]) < 40) {
+      clearTimeout(tapTimer); lastTap = 0;
+      if (zs > 1.01) resetZoom(true); else zoomAt(2.5, e.clientX, e.clientY, true);
+      return;
+    }
+    lastTap = now; lastTapXY = [e.clientX, e.clientY];
+    clearTimeout(tapTimer);
+    tapTimer = setTimeout(() => ov.classList.toggle('is-bare'), 300);
+  };
+  stage.addEventListener('pointerup', end);
+  stage.addEventListener('pointercancel', (e) => { pts.delete(e.pointerId); if (!pts.size && g) { g = null; setTrack(0, true); cur().style.transform = ''; bg.style.opacity = ''; ov.classList.remove('is-bare-drag'); if (zs > 1.01) { clampPan(); applyZoom(true); } } });
+  stage.addEventListener('wheel', (e) => { e.preventDefault(); zoomAt(zs * Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0025)), e.clientX, e.clientY, false); }, { passive: false });
+  // iOS: eigene Zwei-Finger-Geste von Safari unterdrücken
+  ['gesturestart', 'gesturechange'].forEach((t) => stage.addEventListener(t, (e) => e.preventDefault()));
+  window.addEventListener('resize', () => { if (ov.isConnected) { clampPan(); applyZoom(false); } });
+
   ov.querySelector('#phv-save').onclick = async () => {
-    try { const u = await photoObjectUrl(items[i].id); const b = await (await fetch(u)).blob(); await saveFile(b, `einsatzfoto-${new Date(items[i].at || Date.now()).toISOString().slice(0, 10)}-${i + 1}.jpg`, 'Foto'); }
-    catch (e) { toast(e.message || 'Speichern nicht möglich.', 'error'); }
+    try {
+      const x = items[i];
+      const b = await (await fetch(await srcOf(x, false))).blob();
+      await saveFile(b, x.url ? (x.url.split('/').pop().split('?')[0] || 'bild.jpg') : `einsatzfoto-${new Date(x.at || Date.now()).toISOString().slice(0, 10)}-${i + 1}.jpg`, 'Foto');
+    } catch (e) { toast(e.message || 'Speichern nicht möglich.', 'error'); }
   };
   const incBtn = ov.querySelector('#phv-inc');
-  if (incBtn) incBtn.onclick = () => { const x = items[i]; close(); setTimeout(() => onIncident(x), 200); };
+  if (incBtn) incBtn.onclick = () => { const x = items[i]; close(); setTimeout(() => onIncident(x), 220); };
   const del = ov.querySelector('#phv-del');
   if (del) del.onclick = () => {
     if (!confirm('Dieses Foto löschen? Es wird auch aus dem Fotospeicher entfernt.')) return;
     const x = items[i]; onDelete(x); items.splice(i, 1);
     if (!items.length) { close(); return; }
+    ov.querySelectorAll('.phv-th').forEach((b) => { if (+b.dataset.th === items.length) b.remove(); });
+    ov.querySelectorAll('.phv-th').forEach((b, k) => { const im = b.querySelector('img'); srcOf(items[k], !items[k].url).then((u) => { im.src = u; }).catch(() => {}); });
+    if (items.length < 2) { const t = ov.querySelector('.phv-thumbs'); if (t) t.remove(); }
     i = Math.min(i, items.length - 1); show();
   };
   show();
@@ -6210,7 +6415,7 @@ function homeUpcomingHtml(items, now, icsLoading) {
     if (item.svc) {
       return `<button type="button" class="hm-row" data-open-svc="${escHtml(item.svc.id)}">${main}<span class="hm-chev" aria-hidden="true">›</span></button>`;
     }
-    return `<div class="hm-row">${main}<button type="button" class="hm-save" data-save-ics="${escHtml(JSON.stringify(item.ics))}" aria-label="Ins Tagebuch übernehmen" title="Ins Tagebuch übernehmen">＋</button></div>`;
+    return `<div class="hm-row is-link" role="button" tabindex="0" data-goto-dp="${escHtml(dpShiftKey(item.ics))}" title="Im Dienstplan zeigen">${main}<button type="button" class="hm-save" data-save-ics="${escHtml(JSON.stringify(item.ics))}" aria-label="Ins Tagebuch übernehmen" title="Ins Tagebuch übernehmen">＋</button></div>`;
   }).join('');
   const link = dpConfigured() ? '<button type="button" class="hm-link" data-goto="dienstplan">Dienstplan ›</button>' : '';
   if (!rows && !icsLoading) return '';
@@ -6738,6 +6943,11 @@ function bindHomeEvents(container) {
       try { importShiftToService(JSON.parse(el.dataset.saveIcs)); } catch (_) {}
     });
   });
+  container.querySelectorAll('[data-goto-dp]').forEach((el) => {
+    const go = () => { if (!navAnimating) openDpShift(el.dataset.gotoDp); };
+    el.addEventListener('click', go);
+    el.addEventListener('keydown', (e) => { if (e.target === el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); go(); } });
+  });
   container.querySelectorAll('[data-goto]').forEach((el) => {
     el.addEventListener('click', () => { if (!navAnimating) switchTab(el.dataset.goto); });
   });
@@ -6931,7 +7141,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 242;
+const APP_VERSION = 243;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   zugang: 'Anmeldung & Worker',
@@ -7409,6 +7619,8 @@ document.addEventListener('keydown', (e) => {
 
 // — Zurück-Taste (Android) im Leicht-Modus: erst Fenster schließen, dann eine Ebene zurück, dann zum Start —
 function liteBackAction() {
+  const pv = document.querySelector('.phv-ov:not(.closing)');
+  if (pv && pv._close) { pv._close(); return true; }
   if (typeof story !== 'undefined' && story) { closeStory(); return true; }
   const ov = topVisibleOverlay();
   if (ov) { dismissOverlay(ov); return true; }
@@ -11925,6 +12137,30 @@ async function loadDpShifts(force = false) {
 function dpWide() { return window.matchMedia('(min-width: 900px)').matches; }
 const dpShiftKey = (s) => `${s.uid || ''}|${s.start}`;
 let dpSelKey = null;
+let dpFocusKey = null; // nach dem Aufbau zu diesem Dienst scrollen und kurz hervorheben
+let dpFlash = null; // { key, until } – Hervorhebung überlebt einen erneuten Aufbau der Liste
+/** Dienstplan öffnen und einen bestimmten (noch nicht übernommenen) Dienst zeigen. */
+function openDpShift(key) {
+  dpSelKey = key; dpFocusKey = key;
+  if (activeTab === 'dienstplan' && dpRenderState) dpFocusApply(); else switchTab('dienstplan');
+}
+function dpFocusApply() {
+  const key = dpFocusKey;
+  if (!key || !dpRenderState) return;
+  let card = [...dpRenderState.container.querySelectorAll('.dp-shift-card')].find((c) => c.dataset.dpKey === key);
+  if (!card) return; // noch nicht geladen – beim nächsten Aufbau erneut
+  dpFocusKey = null;
+  const pd = card.closest('details.dp-past'); if (pd && !pd.open) pd.open = true;
+  if (dpWide()) dpSelect(key);
+  setTimeout(() => {
+    // Liste kann inzwischen neu aufgebaut sein (z. B. Dienstplan im Hintergrund neu geladen)
+    card = [...document.querySelectorAll('#dienstplan-container .dp-shift-card')].find((c) => c.dataset.dpKey === key) || card;
+    card.scrollIntoView({ block: 'center', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+    dpFlash = { key, until: Date.now() + 1800 };
+    card.classList.remove('is-flash'); void card.offsetWidth; card.classList.add('is-flash');
+    setTimeout(() => { document.querySelectorAll('.dp-shift-card.is-flash').forEach((c) => c.classList.remove('is-flash')); }, 1800);
+  }, 80);
+}
 
 /** Alles, was Karte und Ansicht über einen Dienstplan-Eintrag wissen müssen. */
 function dpShiftInfo(s, ctx) {
@@ -12108,6 +12344,7 @@ function renderDpShiftsInner(shifts, container) {
         const card = document.createElement('div');
         card.className = 'dp-shift-card' + (i.saved ? ' is-saved' : '') + (i.dpLink ? ' has-dplink' : '') + (wide && dpShiftKey(s) === dpSelKey ? ' is-sel' : '');
         card.dataset.dpKey = dpShiftKey(s);
+        if (dpFlash && dpFlash.key === card.dataset.dpKey && Date.now() < dpFlash.until) card.classList.add('is-flash');
         const tdpWarn = (() => { const h = portalPlanFor(new Date(s.start), s.location); return h && h.plan.rows.some((r) => r.self && tdpNoDriver(r)); })();
         card.innerHTML = `
           <div class="dp-shift-top">
@@ -12151,6 +12388,7 @@ function renderDpShiftsInner(shifts, container) {
   }
   dpRenderState = { infos, container };
   if (wide) renderDpDetail();
+  if (dpFocusKey) dpFocusApply();
 }
 let dpRenderState = null;
 function dpSelect(key) {

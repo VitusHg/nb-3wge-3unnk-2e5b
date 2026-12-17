@@ -211,3 +211,23 @@ test('Dienstplan: Fahrzeugnummer aus dem Tagesdienstplan für noch nicht überno
   expect(await page.evaluate(() => document.querySelector('#dialog-service input[id*="vehicle"], #dialog-service #svc-vehicle')?.value)).toBe('RTW 1611');
   noErrors(errors);
 });
+
+test('Start „Demnächst“: nicht übernommener Dienst öffnet den Dienstplan bei genau diesem Dienst', async ({ page, isMobile }) => {
+  const errors = await openApp(page);
+  await withPlan(page);
+  await page.evaluate(async () => { switchTab('home'); await renderHome(); });
+  const row = page.locator('#home-container [data-goto-dp]').first();
+  await expect(row).toContainText('KTW');
+  await page.waitForTimeout(700);
+  await row.click();
+  await expect.poll(() => page.evaluate(() => activeTab)).toBe('dienstplan');
+  const card = page.locator('#dienstplan-container .dp-shift-card').filter({ hasText: 'KTW' });
+  await expect(card).toHaveClass(/is-flash/);
+  if (!isMobile) await expect(card).toHaveClass(/is-sel/);
+  await card.evaluate((c) => c.classList.remove('is-flash'));
+  // Plus-Knopf übernimmt weiterhin, ohne den Dienstplan zu öffnen
+  await page.evaluate(async () => { switchTab('home'); await renderHome(); });
+  await page.waitForTimeout(700);
+  await expect(page.locator('#home-container [data-goto-dp] .hm-save').first()).toBeVisible();
+  noErrors(errors);
+});

@@ -49,7 +49,7 @@ test('Foto hinzufügen: verschlüsselt hochladen, im Einsatz zeigen, löschen', 
   const tile = page.locator('#dialog-incident-view .iv-photos .ph-tile');
   await expect(tile.locator('img')).toHaveAttribute('src', /^blob:/);
   await tile.click();
-  await expect(page.locator('.phv-ov .phv-img')).toHaveAttribute('src', /^blob:/);
+  await expect(page.locator('.phv-ov .phv-slide[data-k="0"] .phv-img')).toHaveAttribute('src', /^blob:/);
   page.once('dialog', (d) => d.accept());
   await page.locator('.phv-ov #phv-del').click();
   await expect(page.locator('.phv-ov')).toHaveCount(0);
@@ -166,5 +166,62 @@ test('Highlights: Galerie zeigt alle Fotos, Antippen öffnet Vollbild und den Ei
   await expect(page.locator('.phv-ov .phv-cap')).toContainText('VU PKW');
   await page.locator('.phv-ov #phv-inc').click();
   await expect(page.locator('#dialog-incident-view .iv-photos .ph-tile')).toHaveCount(1);
+  noErrors(errors);
+});
+
+test('Bildbetrachter: wischen, Doppeltippen zoomt, Tippen blendet Leisten aus, nach unten wischen schließt', async ({ page }) => {
+  const errors = await openApp(page);
+  await page.evaluate((b64) => {
+    const u = 'data:image/png;base64,' + b64;
+    openPhotoViewer([{ url: u }, { url: u }, { url: u }], 0, { caption: () => 'Fantasiebild' });
+  }, PNG.toString('base64'));
+  const ov = page.locator('.phv-ov');
+  await expect(ov.locator('.phv-n')).toHaveText('1 / 3');
+  await expect(ov.locator('.phv-th')).toHaveCount(3);
+  const box = await ov.locator('.phv-stage').boundingBox();
+  const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+  const drag = async (dx, dy) => {
+    await page.mouse.move(cx, cy); await page.mouse.down();
+    for (let k = 1; k <= 6; k++) await page.mouse.move(cx + (dx * k) / 6, cy + (dy * k) / 6);
+    await page.mouse.up();
+  };
+  await drag(-box.width * 0.4, 0); // nach links wischen → nächstes
+  await expect(ov.locator('.phv-n')).toHaveText('2 / 3');
+  await drag(box.width * 0.4, 0); // zurück
+  await expect(ov.locator('.phv-n')).toHaveText('1 / 3');
+  await ov.locator('.phv-th').nth(2).click();
+  await expect(ov.locator('.phv-n')).toHaveText('3 / 3');
+  // Doppeltippen zoomt, nochmal zurück
+  await page.mouse.click(cx, cy); await page.mouse.click(cx, cy);
+  await expect(ov).toHaveClass(/is-zoomed/);
+  await page.waitForTimeout(350);
+  await page.mouse.click(cx, cy); await page.mouse.click(cx, cy);
+  await expect(ov).not.toHaveClass(/is-zoomed/);
+  await page.waitForTimeout(350);
+  // einmal tippen → Leisten aus
+  await page.mouse.click(cx, cy);
+  await expect(ov).toHaveClass(/is-bare/);
+  // nach unten wischen schließt
+  await drag(0, 260);
+  await expect(ov).toHaveCount(0);
+  noErrors(errors);
+});
+
+test('Bildbetrachter: zwei Finger zoomen um die Fingermitte', async ({ page }) => {
+  const errors = await openApp(page);
+  await page.evaluate((b64) => openPhotoViewer([{ url: 'data:image/png;base64,' + b64 }], 0), PNG.toString('base64'));
+  const r = await page.evaluate(() => {
+    const st = document.querySelector('.phv-stage');
+    const b = st.getBoundingClientRect(), cx = b.left + b.width / 2, cy = b.top + b.height / 2;
+    const ev = (t, id, x, y) => st.dispatchEvent(new PointerEvent(t, { pointerId: id, clientX: x, clientY: y, bubbles: true, pointerType: 'touch', isPrimary: id === 1 }));
+    ev('pointerdown', 1, cx - 40, cy); ev('pointerdown', 2, cx + 40, cy);
+    ev('pointermove', 1, cx - 120, cy); ev('pointermove', 2, cx + 120, cy); // dreifacher Abstand
+    const zoomed = document.querySelector('.phv-ov').classList.contains('is-zoomed');
+    const tf = document.querySelector('.phv-slide[data-k="0"] .phv-img').style.transform;
+    ev('pointerup', 1, cx - 120, cy); ev('pointerup', 2, cx + 120, cy);
+    return { zoomed, tf };
+  });
+  expect(r.zoomed).toBe(true);
+  expect(r.tf).toContain('scale(3)');
   noErrors(errors);
 });
