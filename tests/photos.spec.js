@@ -225,3 +225,24 @@ test('Bildbetrachter: zwei Finger zoomen um die Fingermitte', async ({ page }) =
   expect(r.tf).toContain('scale(3)');
   noErrors(errors);
 });
+
+test('Highlights: „Geschichten“ sammelt Einsätze mit Notiz ab 500 Zeichen', async ({ page }, info) => {
+  const errors = await openApp(page);
+  await page.evaluate(() => {
+    const incs = state.services[0].incidents;
+    incs[0].note = 'Erfundene lange Notiz. '.repeat(30); // > 500 Zeichen
+    incs[1].note = 'kurz';
+    saveState();
+    lsSet('etb_hl_view', 'story');
+    switchTab('favoriten');
+  });
+  const tab = page.locator('.hl-seg [data-hl="story"]');
+  await expect(tab).toHaveClass(/active/);
+  await expect(tab).toContainText('1');
+  await expect(page.locator('#favoriten-container .hl-story')).toHaveCount(1);
+  await expect(page.locator('#favoriten-container .hl-story small')).toContainText('Zeichen');
+  if (info.project.name === 'iphone') await page.screenshot({ path: test.info().outputPath('geschichten.png') });
+  await page.locator('#favoriten-container .hl-story').click();
+  await expect(page.locator('#dialog-incident-view')).toBeVisible();
+  noErrors(errors);
+});

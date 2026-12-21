@@ -2826,6 +2826,19 @@ function galleryHtml(list) {
   return { html, flat };
 }
 const HL_KEY = 'etb_hl_view';
+const STORY_NOTE_MIN = 500; // ab so vielen Zeichen Notiz landet ein Einsatz bei „Geschichten“
+/** Einsätze mit langer Notiz (neueste zuerst). */
+function storyIncidents() {
+  const list = [];
+  state.services.forEach((svc) => (svc.incidents || []).forEach((inc) => { if (String(inc.note || '').trim().length >= STORY_NOTE_MIN) list.push({ svc, inc }); }));
+  return list.sort((a, b) => (b.svc.startAt || '').localeCompare(a.svc.startAt || '') || (b.inc.createdAt || '').localeCompare(a.inc.createdAt || ''));
+}
+/** Anfang der Notiz unter dem Einsatz – Antippen öffnet den Einsatz. */
+function storyExcerptHtml(svc, inc) {
+  const t = String(inc.note || '').trim().replace(/\s+/g, ' ');
+  const n = t.length;
+  return `<button type="button" class="hl-story" data-story-svc="${escHtml(svc.id)}" data-story-inc="${escHtml(inc.id)}"><span>${escHtml(t.slice(0, 220))}${n > 220 ? '…' : ''}</span><small>${n.toLocaleString('de-AT')} Zeichen · weiterlesen ›</small></button>`;
+}
 function renderFavorites() {
   const container = document.getElementById('favoriten-container');
   if (!container) return;
@@ -2833,15 +2846,18 @@ function renderFavorites() {
   const media = mediaIncidents();
   const pics = photoIncidents();
   const nPics = pics.reduce((n, x) => n + x.inc.photos.length, 0);
+  const stories = storyIncidents();
   let view = 'fav';
+  if (lsGet(HL_KEY) === 'story') view = 'story';
   if (lsGet(HL_KEY) === 'media') view = 'media';
   if (lsGet(HL_KEY) === 'gallery') view = 'gallery';
   const seg = `<div class="seg-control hl-seg" role="tablist">
-      <button type="button" role="tab" data-hl="fav" class="${view === 'fav' ? 'active' : ''}" aria-selected="${view === 'fav'}">★ Markiert · ${favs.length}</button>
-      <button type="button" role="tab" data-hl="media" class="${view === 'media' ? 'active' : ''}" aria-selected="${view === 'media'}">📰 Medien<span class="hl-long"> &amp; Presse</span> · ${media.length}</button>
-      <button type="button" role="tab" data-hl="gallery" class="${view === 'gallery' ? 'active' : ''}" aria-selected="${view === 'gallery'}">🖼️ Galerie · ${nPics}</button>
+      <button type="button" role="tab" data-hl="fav" class="${view === 'fav' ? 'active' : ''}" aria-selected="${view === 'fav'}" title="Markiert">★<span class="hl-name"> Markiert</span> · ${favs.length}</button>
+      <button type="button" role="tab" data-hl="media" class="${view === 'media' ? 'active' : ''}" aria-selected="${view === 'media'}" title="Medien &amp; Presse">📰<span class="hl-name"> Medien</span><span class="hl-long"> &amp; Presse</span> · ${media.length}</button>
+      <button type="button" role="tab" data-hl="gallery" class="${view === 'gallery' ? 'active' : ''}" aria-selected="${view === 'gallery'}" title="Galerie">🖼️<span class="hl-name"> Galerie</span> · ${nPics}</button>
+      <button type="button" role="tab" data-hl="story" class="${view === 'story' ? 'active' : ''}" aria-selected="${view === 'story'}" title="Geschichten – Einsätze mit langer Notiz">📝<span class="hl-name"> Geschichten</span> · ${stories.length}</button>
     </div>`;
-  const list = view === 'fav' ? favs : view === 'media' ? media : pics;
+  const list = view === 'fav' ? favs : view === 'media' ? media : view === 'story' ? stories : pics;
   let body, gal = null;
   if (view === 'gallery' && list.length) {
     gal = galleryHtml(list);
@@ -2850,6 +2866,10 @@ function renderFavorites() {
     body = `<div class="fav-empty"><div class="fav-empty-star">🖼️</div>
           <div class="fav-empty-title">Noch keine Fotos</div>
           <div class="fav-empty-text">Fotos, die du bei einem Einsatz unter „Medien &amp; Berichte“ hinzufügst, erscheinen hier gesammelt.</div></div>`;
+  } else if (view === 'story' && !list.length) {
+    body = `<div class="fav-empty"><div class="fav-empty-star">📝</div>
+          <div class="fav-empty-title">Noch keine Geschichten</div>
+          <div class="fav-empty-text">Einsätze, zu denen du eine längere Notiz geschrieben hast (ab ${STORY_NOTE_MIN} Zeichen), landen automatisch hier.</div></div>`;
   } else if (!list.length) {
     body = view === 'fav'
       ? `<div class="fav-empty"><div class="fav-empty-star">☆</div>
@@ -2872,9 +2892,10 @@ function renderFavorites() {
       const title = [date, svc.isSeg ? 'SEG' : svc.vehicle].filter(Boolean).join(' · ');
       return `<div class="fav-group">
         <div class="iv-group-title">${escHtml(title)}</div>
-        <div class="inc-list">${incs.map((inc) => incidentRowHtml(svc, inc, { media: view === 'media' })).join('')}</div>
+        <div class="inc-list">${incs.map((inc) => incidentRowHtml(svc, inc, { media: view === 'media' }) + (view === 'story' ? storyExcerptHtml(svc, inc) : '')).join('')}</div>
       </div>`;
     }).join('');
+    if (view === 'story') body = `<p class="hl-hint">Einsätze mit einer Notiz ab ${STORY_NOTE_MIN} Zeichen.</p>` + body;
   }
   container.innerHTML = seg + body;
   container.querySelectorAll('[data-hl]').forEach((b) => b.addEventListener('click', () => {
@@ -2882,6 +2903,7 @@ function renderFavorites() {
     renderFavorites();
   }));
   bindIncidentRows(container);
+  container.querySelectorAll('[data-story-inc]').forEach((b) => b.addEventListener('click', () => openIncidentView(b.dataset.storySvc, b.dataset.storyInc)));
   if (gal) {
     photoHydrate(container);
     container.querySelectorAll('[data-gal-open]').forEach((b) => b.addEventListener('click', () => { const [sid, iid] = b.dataset.galOpen.split('|'); openIncidentView(sid, iid); }));
@@ -7141,7 +7163,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 243;
+const APP_VERSION = 244;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   zugang: 'Anmeldung & Worker',
@@ -7810,7 +7832,7 @@ function settingsPageStartseite(el, title) {
   el.innerHTML = `${title}
     <div class="set-group-header">Module</div>
     <div class="set-group">${L.map((m, i) => `<div class="set-row hl-row${m.on ? '' : ' is-off'}">
-      <label class="hl-tog"><input type="checkbox" data-hl-on="${i}"${m.on ? ' checked' : ''}><span class="hl-txt"><b>${escHtml(meta[m.id].label)}</b>${meta[m.id].sub ? `<small>${escHtml(meta[m.id].sub)}</small>` : ''}</span></label>
+      <label class="hl-tog"><input type="checkbox" data-hl-on="${i}"${m.on ? ' checked' : ''}><span class="hl-name"><b>${escHtml(meta[m.id].label)}</b>${meta[m.id].sub ? `<small>${escHtml(meta[m.id].sub)}</small>` : ''}</span></label>
       <span class="hl-move"><button type="button" class="btn-ghost" data-hl-up="${i}" aria-label="Nach oben"${i ? '' : ' disabled'}>↑</button><button type="button" class="btn-ghost" data-hl-down="${i}" aria-label="Nach unten"${i < L.length - 1 ? '' : ' disabled'}>↓</button></span></div>`).join('')}</div>
     <p class="set-group-footer">Module ohne Inhalt (z. B. keine offenen Punkte) werden auf der Startseite automatisch ausgeblendet. Die Auswahl wird mit deinen Einstellungen synchronisiert.</p>
     <p class="set-group-footer">„Wetter zur Schicht“ fragt Open-Meteo mit den ungefähren Koordinaten der Dienststelle ab – sonst nichts.</p>
