@@ -5446,3 +5446,36 @@ a.press-view.media-link .press-st { flex: 1; min-width: 0; }
 .phv-ov.is-bare .phv-foot { opacity: 0; transform: translateY(12px); pointer-events: none; }
 .phv-ov.is-bare .phv-nav, .phv-ov.is-bare-drag .phv-nav, .phv-ov.is-bare-drag .phv-top, .phv-ov.is-bare-drag .phv-foot { opacity: 0; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .phv-top, .phv-foot, .phv-th { transition: none; } }
+
+/* Dienst-Timeline */
+.stl { background: var(--card); border-radius: 14px; padding: 12px 14px 10px; margin: 0 0 16px; }
+.stl-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 10px; }
+.stl-head b { font-size: 16px; }
+.stl-head span { font-size: 12px; color: var(--text2); }
+.stl-chart { position: relative; height: calc(var(--lanes) * 30px + 26px); margin: 0 2px; }
+.stl-shift { position: absolute; top: 0; bottom: 22px; background: var(--fill); border-radius: 8px; }
+.stl-tick { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dashed color-mix(in srgb, var(--text2) 35%, transparent); }
+.stl-tick em { position: absolute; bottom: 0; transform: translateX(-50%); font-style: normal; font-size: 11px; color: var(--text2); font-variant-numeric: tabular-nums; }
+.stl-now { position: absolute; top: -3px; bottom: 18px; width: 2px; margin-left: -1px; background: #ff3b30; border-radius: 1px; }
+.stl-now::before { content: ''; position: absolute; top: -3px; left: -3px; width: 8px; height: 8px; border-radius: 50%; background: #ff3b30; }
+.stl-lanes { position: absolute; inset: 2px 0 24px; }
+.stl-bar { position: absolute; height: 26px; min-width: 6px; padding: 0; border: 0; border-radius: 6px; overflow: hidden; background: var(--accent); color: #fff; font: inherit; cursor: pointer; text-align: left; box-shadow: 0 1px 2px rgba(0,0,0,.18); }
+.stl-bar.is-lights { box-shadow: 0 0 0 2px #0a84ff inset, 0 1px 2px rgba(0,0,0,.18); }
+.stl-bar.is-est { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--text2) 55%, transparent) 0 6px, color-mix(in srgb, var(--text2) 35%, transparent) 6px 12px); color: var(--text); }
+.stl-ph { position: absolute; inset: 0; display: flex; }
+.stl-ph i { display: block; height: 100%; }
+.stl-t { position: relative; display: block; padding: 0 6px; line-height: 26px; font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 2px rgba(0,0,0,.35); }
+.stl-bar.is-est .stl-t { text-shadow: none; }
+@media (hover: hover) { .stl-bar:hover { filter: brightness(1.1); } }
+.stl-bar:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; }
+.stl-leg { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px; font-size: 11px; color: var(--text2); }
+.stl-leg i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
+.stl-leg i.is-est { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--text2) 55%, transparent) 0 3px, color-mix(in srgb, var(--text2) 30%, transparent) 3px 6px); }
+.stl-miss { margin: 6px 0 0; font-size: 12px; color: var(--text2); }
+.stl-list { list-style: none; margin: 10px 0 0; padding: 0; border-top: 1px solid var(--separator, rgba(127,127,127,.2)); }
+.stl-list button { display: flex; align-items: baseline; gap: 10px; width: 100%; padding: 7px 2px; border: 0; border-bottom: 1px solid var(--separator, rgba(127,127,127,.2)); background: none; color: var(--text); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+.stl-list li:last-child button { border-bottom: 0; }
+.stl-time { flex: none; font-variant-numeric: tabular-nums; color: var(--text2); font-size: 13px; }
+.stl-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.stl-list small { flex: none; color: var(--text2); font-size: 12px; }
+@media (hover: hover) { .stl-list button:hover { background: var(--fill); } }

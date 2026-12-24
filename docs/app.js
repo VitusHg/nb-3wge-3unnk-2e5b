@@ -2049,6 +2049,102 @@ function renderServiceList() {
 // ── Service Detail ─────────────────────────────────────────────────────────
 function isMobile() { return window.matchMedia('(max-width: 700px)').matches; }
 
+// ── Dienst-Timeline: Einsätze auf der Zeitachse des Dienstes ─────────────────────
+// Zeiten aus den Status (Erhalten … Beendet). Ohne Zeiten: Anlegezeitpunkt bis +1 h (geschätzt).
+// Uhrzeiten sind „HH:MM“ ohne Datum – sie werden ab Dienstbeginn fortlaufend gelesen (über Mitternacht).
+function svcTimelineItems(svc) {
+  const a = parseLocalDt(svc.startAt), e = parseLocalDt(svc.endAt);
+  if (!a || !e || e <= a) return { items: [], missing: [], a, e };
+  const hmAt = (hm, after) => {
+    if (!/^\d{1,2}:\d{2}$/.test(hm || '')) return null;
+    const d = new Date(after); d.setHours(+hm.split(':')[0], +hm.split(':')[1], 0, 0);
+    while (d < after - 60e3) d.setDate(d.getDate() + 1); // nie vor dem vorigen Zeitpunkt
+    return d;
+  };
+  const items = [], missing = [];
+  for (const inc of svc.incidents || []) {
+    const t = inc.times || {};
+    const steps = INC_TIME_STEPS.filter(([k]) => t[k]);
+    let start = null, end = null, phases = [], est = false;
+    if (steps.length) {
+      let prev = new Date(a.getTime() - 3600e3); // Alarm kurz vor Dienstbeginn ist möglich
+      const pts = steps.map(([k]) => { const d = hmAt(t[k], prev); if (d) prev = d; return [k, d]; }).filter(([, d]) => d);
+      if (pts.length) {
+        start = pts[0][1];
+        end = pts.length > 1 ? pts[pts.length - 1][1] : null;
+        for (let i = 0; i < pts.length - 1; i++) { const ph = INC_PHASES[pts[i][0]]; if (ph) phases.push([ph[0], ph[1], pts[i + 1][1] - pts[i][1]]); }
+        if (!end || end - start < 60e3 || end - start > 12 * 3600e3) { end = new Date(start.getTime() + 3600e3); est = true; phases = []; }
+      }
+    }
+    if (!start && inc.createdAt) {
+      const c = new Date(inc.createdAt);
+      if (!isNaN(c)) { start = c; end = new Date(c.getTime() + 3600e3); est = true; }
+    }
+    // nur, was zum Dienst passt (nachgetragene Einsätze ohne Zeiten liegen sonst irgendwo)
+    if (!start || start > new Date(e.getTime() + 2 * 3600e3) || end < new Date(a.getTime() - 3600e3)) { missing.push(inc); continue; }
+    items.push({ inc, start, end, est, phases });
+  }
+  items.sort((x, y) => x.start - y.start);
+  // Überschneidungen in eigene Zeilen
+  const laneEnd = [];
+  items.forEach((it) => {
+    let l = laneEnd.findIndex((t) => t <= it.start);
+    if (l < 0) { l = laneEnd.length; laneEnd.push(0); }
+    laneEnd[l] = it.end; it.lane = l;
+  });
+  return { items, missing, a, e, lanes: laneEnd.length };
+}
+function svcTimelineHtml(svc) {
+  const { items, missing, a, e, lanes } = svcTimelineItems(svc);
+  if (!items.length && !missing.length) return '';
+  if (!items.length) return '';
+  // Achse: Dienst, erweitert um Einsätze, die darüber hinausragen
+  const t0 = new Date(Math.min(a, ...items.map((x) => x.start)));
+  const t1 = new Date(Math.max(e, ...items.map((x) => x.end)));
+  const span = t1 - t0;
+  const pct = (d) => ((d - t0) / span) * 100;
+  const hours = span / 3600e3;
+  const step = hours <= 9 ? 1 : hours <= 18 ? 2 : 4;
+  const ticks = [];
+  const tk = new Date(t0); tk.setMinutes(0, 0, 0); if (tk < t0) tk.setHours(tk.getHours() + 1);
+  while (tk.getHours() % step) tk.setHours(tk.getHours() + 1);
+  for (; tk <= t1; tk.setHours(tk.getHours() + step)) ticks.push(new Date(tk));
+  const now = new Date();
+  // Kennzahlen: Zeit im Einsatz (Vereinigung der Balken), längste Pause innerhalb des Dienstes
+  let busy = 0, cur = null;
+  items.forEach((it) => {
+    const s0 = Math.max(it.start, a), e0 = Math.min(it.end, e);
+    if (e0 <= s0) return;
+    if (!cur || s0 > cur[1]) { if (cur) busy += cur[1] - cur[0]; cur = [s0, e0]; } else cur[1] = Math.max(cur[1], e0);
+  });
+  if (cur) busy += cur[1] - cur[0];
+  let gap = 0, last = a.getTime();
+  [...items].sort((x, y) => x.start - y.start).forEach((it) => { gap = Math.max(gap, it.start - last); last = Math.max(last, it.end.getTime()); });
+  gap = Math.max(gap, e - last);
+  const hm = (ms) => fmtMin(Math.round(ms / 60e3));
+  const estN = items.filter((x) => x.est).length;
+  const bar = (it) => {
+    const l = pct(it.start), w = Math.max(1.2, pct(it.end) - l);
+    const tot = it.phases.reduce((n, p) => n + p[2], 0);
+    const lbl = `${it.inc.alarmCode || 'Einsatz'} · ${formatTimeHM(it.start)}–${formatTimeHM(it.end)}${it.est ? ' (geschätzt)' : ''}`;
+    return `<button type="button" class="stl-bar${it.est ? ' is-est' : ''}${it.inc.lights ? ' is-lights' : ''}" style="left:${l}%;width:${w}%;top:${it.lane * 30}px" data-stl-inc="${escHtml(it.inc.id)}" title="${escHtml(lbl)}" aria-label="${escHtml(lbl)}">
+      ${it.phases.length && tot ? `<span class="stl-ph">${it.phases.map(([pl, c, m]) => `<i style="flex:${m};background:${c}" title="${escHtml(pl)}"></i>`).join('')}</span>` : ''}
+      <span class="stl-t">${escHtml(it.inc.alarmCode || 'Einsatz')}</span></button>`;
+  };
+  return `<section class="stl" aria-label="Timeline des Dienstes">
+    <div class="stl-head"><b>Timeline</b><span>${items.length} Einsätze · ${hm(busy)} im Einsatz · längste Pause ${hm(gap)}</span></div>
+    <div class="stl-chart" style="--lanes:${lanes}">
+      <div class="stl-shift" style="left:${pct(a)}%;width:${pct(e) - pct(a)}%"></div>
+      ${ticks.map((d) => `<span class="stl-tick" style="left:${pct(d)}%"><em>${String(d.getHours()).padStart(2, '0')}</em></span>`).join('')}
+      ${now > t0 && now < t1 ? `<span class="stl-now" style="left:${pct(now)}%" title="Jetzt"></span>` : ''}
+      <div class="stl-lanes">${items.map(bar).join('')}</div>
+    </div>
+    <ol class="stl-list">${items.map((it) => `<li><button type="button" data-stl-inc="${escHtml(it.inc.id)}"><span class="stl-time">${formatTimeHM(it.start)}–${formatTimeHM(it.end)}</span><span class="stl-name">${it.inc.lights ? '🔵 ' : ''}${escHtml(it.inc.alarmCode || 'Einsatz')}</span><small>${it.est ? '≈ ' : ''}${hm(it.end - it.start)}</small></button></li>`).join('')}</ol>
+    <div class="stl-leg">${Object.values(INC_PHASES).map(([l, c]) => `<span><i style="background:${c}"></i>${l}</span>`).join('')}${estN ? '<span><i class="is-est"></i>ohne Zeiten: Anlegen + 1 h</span>' : ''}</div>
+    ${missing.length ? `<p class="stl-miss">${missing.length === 1 ? '1 Einsatz hat' : missing.length + ' Einsätze haben'} weder Zeiten noch eine passende Anlegezeit und fehlt in der Timeline.</p>` : ''}
+  </section>`;
+}
+
 function renderServiceDetail() {
   renderServiceDetailContent();
   updateNavBar();
@@ -2112,6 +2208,7 @@ function renderServiceDetailContent() {
       ${svc.note ? row('Notiz', linkifyHtml(svc.note).replace(/\n/g, '<br>'), 'is-multi') : ''}
     </div>
     ${links ? `<div class="dv-chips">${links}</div>` : ''}
+    ${svcTimelineHtml(svc)}
     <div class="incidents-header">
       <span class="incidents-title">Einsätze (${(svc.incidents || []).length})</span>
       ${addIncBtn}
@@ -2135,6 +2232,7 @@ function renderServiceDetailContent() {
     if (confirmDeleteService(svc.id)) { deleteService(svc.id); if (isMobile()) updateNavBar(); }
   });
   document.getElementById('btn-add-incident').addEventListener('click', () => openIncidentDialog(svc.id, null));
+  contentEl.querySelectorAll('[data-stl-inc]').forEach((b) => b.addEventListener('click', () => openIncidentView(svc.id, b.dataset.stlInc)));
 
   const incList = document.getElementById('incidents-list');
   const incs = svc.incidents || [];
@@ -7163,7 +7261,7 @@ function refreshPzcList() {
 // Hauptliste mit gruppierten Zeilen; jede Zeile öffnet eine Unterseite, die –
 // wie im Tagebuch – von rechts hereingeschoben und per Wischen verlassen wird.
 // Versionsnummer = Cache-Version in sw.js (bei jedem Update beide erhöhen)
-const APP_VERSION = 244;
+const APP_VERSION = 245;
 const APP_VERSION_DATE = '07.12.2026';
 const SETTINGS_PAGES = {
   zugang: 'Anmeldung & Worker',
